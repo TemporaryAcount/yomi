@@ -1,0 +1,984 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownUp,
+  ArrowLeft,
+  BookOpen,
+  BookmarkCheck,
+  BookmarkPlus,
+  Check,
+  Download,
+  GitBranch,
+  Loader2,
+  Play,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  X,
+} from 'lucide-react';
+import { fetchChapterPages, fetchChaptersForManga } from '../api/suwayomi';
+import {
+  cacheChapterLocally,
+  listCachedChapterIds,
+} from '../services/chapterCache';
+import {
+  type SpoilerSafeGlossaryResult,
+  type UniverseOrderResult,
+  getSpoilerSafeGlossary,
+  getUniverseOrder,
+} from '../services/workersAi';
+import { useAiStore } from '../store/aiStore';
+import { useLibraryStore } from '../store/libraryStore';
+import type { ChapterItem, MangaEntry, ReadingStatus } from '../types/manga';
+import { SourceDiagnosticBadge } from './SourceDiagnosticBadge';
+
+const RANGE_CHUNK_SIZE = 50;
+
+const SERIES_GLOSSARY_CHIPS: Record<string, string[]> = {
+  'solo-leveling': ['Sung Jinwoo', 'Igris', 'Shadow Monarch', 'Hunters Guild'],
+  'sakamoto-days': ['Taro Sakamoto', 'Shin Asakura', 'The Order', 'JAA'],
+  'omniscient-reader': ['Kim Dokja', 'Yoo Joonghyuk', 'Star Stream', 'Dokkaebi'],
+  kagurabachi: ['Chihiro Rokuhira', 'Enten', 'Hishaku', 'Kunishige'],
+  'frieren-beyond': ['Frieren', 'Fern', 'Himmel', 'Aureole'],
+  vagabond: ['Miyamoto Musashi', 'Sasaki Kojiro', 'Yoshioka School'],
+  'nano-machine': ['Cheon Yeo-Woon', 'Nano', 'Demonic Cult', 'Heavenly Demon'],
+  dandadan: ['Momo Ayase', 'Okarun', 'Turbo Granny'],
+  eleceed: ['Jiwoo Seo', 'Kayden', 'Awakened Ones'],
+  'tales-of-demons': ['Zhuo Yifan', 'Luo Clan', 'Nine Serenities'],
+  berserk: ['Guts', 'Band of the Hawk', 'Dragonslayer'],
+};
+
+export const BookDetailView: React.FC = () => {
+  const selectedMangaId = useLibraryStore((s) => s.selectedMangaId);
+  const catalog = useLibraryStore((s) => s.catalog);
+
+  const manga = useMemo(
+    () => catalog.find((m) => m.id === selectedMangaId) ?? null,
+    [catalog, selectedMangaId]
+  );
+
+  if (!manga) return null;
+
+  return <BookDetailContent key={manga.id} manga={manga} />;
+};
+
+const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
+  const catalog = useLibraryStore((s) => s.catalog);
+  const progressMap = useLibraryStore((s) => s.progressMap);
+  const closeBookDetail = useLibraryStore((s) => s.closeBookDetail);
+  const openBookDetail = useLibraryStore((s) => s.openBookDetail);
+  const openReader = useLibraryStore((s) => s.openReader);
+  const setReadingStatus = useLibraryStore((s) => s.setReadingStatus);
+  const toggleInLibrary = useLibraryStore((s) => s.toggleInLibrary);
+  const enrichMangaMetadata = useLibraryStore((s) => s.enrichMangaMetadata);
+
+  const aiFeatures = useAiStore((s) => s.features);
+
+  const progress = progressMap[manga.id];
+  const currentBoundedChapter = Math.max(1, progress?.currentChapterNumber ?? 1);
+
+  const [chaptersState, setChaptersState] = useState<{
+    mangaId: string;
+    items: ChapterItem[];
+  }>({ mangaId: '', items: [] });
+  const [sortDesc, setSortDesc] = useState(true);
+  const [chapterSearch, setChapterSearch] = useState('');
+  const [selectedRangeIndex, setSelectedRangeIndex] = useState(0);
+  const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
+  const [cachingChapterId, setCachingChapterId] = useState<string | null>(null);
+
+  // Universe Reading Order state (/universe-order)
+  const universeRequestKey = `${manga.id}:${manga.title}:${manga.author}`;
+  const [universeState, setUniverseState] = useState<{
+    key: string;
+    result: UniverseOrderResult | null;
+  }>({ key: '', result: null });
+  const [manualUniverseRefreshing, setManualUniverseRefreshing] =
+    useState(false);
+
+  // Spoiler-Safe Glossary state (/glossary)
+  const [glossaryQuery, setGlossaryQuery] = useState('');
+  const [glossaryLoading, setGlossaryLoading] = useState(false);
+  const [glossaryResult, setGlossaryResult] =
+    useState<SpoilerSafeGlossaryResult | null>(null);
+
+  const reloadChapters = useCallback(() => {
+    Promise.all([fetchChaptersForManga(manga), listCachedChapterIds()]).then(
+      ([loadedChapters, cached]) => {
+        setChaptersState({ mangaId: manga.id, items: loadedChapters });
+        setCachedIds(cached);
+      }
+    );
+  }, [manga]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void enrichMangaMetadata(manga.id);
+
+    Promise.all([fetchChaptersForManga(manga), listCachedChapterIds()]).then(
+      ([loadedChapters, cached]) => {
+        if (cancelled) return;
+        setChaptersState({ mangaId: manga.id, items: loadedChapters });
+        setCachedIds(cached);
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [manga, enrichMangaMetadata]);
+
+  // Load Franchise / Universe Reading Order (/universe-order)
+  const fetchUniverseGuide = useCallback(async () => {
+    if (!aiFeatures.universeOrder) return;
+    setManualUniverseRefreshing(true);
+    const res = await getUniverseOrder({
+      seriesTitle: manga.title,
+      author: manga.author,
+    });
+    setUniverseState({ key: universeRequestKey, result: res });
+    setManualUniverseRefreshing(false);
+  }, [aiFeatures.universeOrder, manga.title, manga.author, universeRequestKey]);
+
+  useEffect(() => {
+    if (!aiFeatures.universeOrder) return;
+    let cancelled = false;
+    void getUniverseOrder({
+      seriesTitle: manga.title,
+      author: manga.author,
+    }).then((res) => {
+      if (!cancelled) {
+        setUniverseState({ key: universeRequestKey, result: res });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [aiFeatures.universeOrder, manga.title, manga.author, universeRequestKey]);
+
+  const universeOrder =
+    universeState.key === universeRequestKey ? universeState.result : null;
+  const universeLoading =
+    aiFeatures.universeOrder &&
+    (universeState.key !== universeRequestKey || manualUniverseRefreshing);
+
+  const runGlossaryLookup = async (termOverride?: string) => {
+    const term = (termOverride ?? glossaryQuery).trim();
+    if (!term) return;
+    if (termOverride) setGlossaryQuery(termOverride);
+
+    setGlossaryLoading(true);
+    const res = await getSpoilerSafeGlossary({
+      seriesTitle: manga.title,
+      currentChapter: currentBoundedChapter,
+      queryTerm: term,
+    });
+    setGlossaryResult(res);
+    setGlossaryLoading(false);
+  };
+
+  const suggestedGlossaryChips = useMemo(() => {
+    return (
+      SERIES_GLOSSARY_CHIPS[manga.id] ?? [
+        manga.author !== 'Unknown Author' ? 'Main Protagonist' : 'Lead Character',
+        'Primary Faction',
+        'Power System',
+      ]
+    );
+  }, [manga.id, manga.author]);
+
+  const loadingChapters = chaptersState.mangaId !== manga.id;
+  const chapters = chaptersState.items;
+
+  const sortedChapters = useMemo(() => {
+    const copy = chapters.slice();
+    copy.sort((a, b) => (sortDesc ? b.number - a.number : a.number - b.number));
+    return copy;
+  }, [chapters, sortDesc]);
+
+  const chapterRanges = useMemo(() => {
+    if (sortedChapters.length === 0) return [];
+    const total = sortedChapters.length;
+    const chunks: Array<{ label: string; startIdx: number; endIdx: number }> =
+      [];
+    for (let i = 0; i < total; i += RANGE_CHUNK_SIZE) {
+      const slice = sortedChapters.slice(i, i + RANGE_CHUNK_SIZE);
+      const firstNum = slice[0].number;
+      const lastNum = slice[slice.length - 1].number;
+      chunks.push({
+        label:
+          firstNum === lastNum
+            ? `${firstNum}`
+            : `${Math.min(firstNum, lastNum)}-${Math.max(firstNum, lastNum)}`,
+        startIdx: i,
+        endIdx: i + RANGE_CHUNK_SIZE,
+      });
+    }
+    return chunks;
+  }, [sortedChapters]);
+
+  const displayedChapters = useMemo(() => {
+    const q = chapterSearch.trim();
+    if (q) {
+      return sortedChapters.filter(
+        (ch) =>
+          String(ch.number).includes(q) ||
+          ch.title.toLowerCase().includes(q.toLowerCase())
+      );
+    }
+    const activeRange = chapterRanges[selectedRangeIndex];
+    if (!activeRange) return sortedChapters;
+    return sortedChapters.slice(activeRange.startIdx, activeRange.endIdx);
+  }, [sortedChapters, chapterSearch, chapterRanges, selectedRangeIndex]);
+
+  const inLibrary = Boolean(
+    progress && progress.inLibrary && progress.readingStatus !== 'None'
+  );
+  const currentReadingStatus: ReadingStatus =
+    progress?.readingStatus && progress.readingStatus !== 'None'
+      ? progress.readingStatus
+      : 'None';
+
+  const handleCacheChapter = async (ch: ChapterItem) => {
+    if (cachedIds.has(ch.id) || cachingChapterId) return;
+    setCachingChapterId(ch.id);
+    const pages = await fetchChapterPages(manga, ch);
+    await cacheChapterLocally(ch.id, manga.id, pages);
+    setCachedIds((prev) => new Set([...prev, ch.id]));
+    setCachingChapterId(null);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 overflow-y-auto theme-transition yomi-safe-bottom"
+      style={{ backgroundColor: 'var(--bg-primary)' }}
+    >
+      {/* Sticky Top Back Navigation Bar */}
+      <header
+        className="sticky top-0 z-30 flex items-center justify-between px-4 min-h-14 yomi-safe-top border-b backdrop-blur-xl"
+        style={{
+          backgroundColor: 'var(--nav-bg)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={closeBookDetail}
+          className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold hover:opacity-80"
+        >
+          <ArrowLeft className="w-5 h-5" />
+          <span>Back</span>
+        </button>
+
+        <div className="text-xs sm:text-sm font-bold truncate max-w-[55%]">
+          {manga.title}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => toggleInLibrary(manga.id)}
+          aria-label={inLibrary ? 'Remove from library' : 'Add to library'}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition"
+          style={{
+            backgroundColor: inLibrary ? 'var(--accent-soft)' : 'transparent',
+            borderColor: inLibrary
+              ? 'var(--accent-primary)'
+              : 'var(--border-subtle)',
+            color: inLibrary ? 'var(--accent-primary)' : 'var(--text-primary)',
+          }}
+        >
+          {inLibrary ? (
+            <>
+              <BookmarkCheck className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Saved</span>
+            </>
+          ) : (
+            <>
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Save</span>
+            </>
+          )}
+        </button>
+      </header>
+
+      {/* Visual Hero Header with Softly Blurred Backdrop */}
+      <section className="relative overflow-hidden">
+        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+          <img
+            src={manga.bannerUrl || manga.coverUrl}
+            alt=""
+            className="w-full h-full object-cover blur-xl scale-110 opacity-40"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(10,11,16,0.25) 0%, var(--bg-primary) 100%)',
+            }}
+          />
+        </div>
+
+        <div className="relative max-w-4xl mx-auto px-4 pt-6 pb-6">
+          <div className="flex flex-col sm:flex-row gap-5 items-start">
+            {/* Elevated Front Cover Card */}
+            <div className="w-36 sm:w-44 aspect-[3/4] rounded-2xl overflow-hidden shadow-2xl border border-white/15 shrink-0 mx-auto sm:mx-0">
+              <img
+                src={manga.coverUrl}
+                alt={manga.title}
+                className="w-full h-full object-cover"
+              />
+            </div>
+
+            {/* Metadata Block */}
+            <div className="flex-1 min-w-0 space-y-3 text-center sm:text-left">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider text-white"
+                    style={{ backgroundColor: 'var(--accent-primary)' }}
+                  >
+                    {manga.format}
+                  </span>
+                  <span
+                    className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    {manga.status}
+                  </span>
+                  <span
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                    {manga.rating.toFixed(1)} / 10
+                    <span
+                      className="text-[10px] font-medium ml-0.5"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      ({manga.ratingSource || 'AniList'})
+                    </span>
+                  </span>
+                </div>
+
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
+                  {manga.title}
+                </h1>
+                <p
+                  className="text-xs sm:text-sm font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {manga.nativeTitle} • {manga.author}
+                  {manga.artist && manga.artist !== manga.author
+                    ? ` / ${manga.artist}`
+                    : ''}
+                </p>
+              </div>
+
+              {/* Dynamic Genre Badges */}
+              <div className="flex flex-wrap justify-center sm:justify-start gap-1.5">
+                {manga.genres.map((genre) => (
+                  <span
+                    key={genre}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border"
+                    style={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {genre}
+                  </span>
+                ))}
+              </div>
+
+              <p
+                className="text-xs sm:text-sm leading-relaxed max-w-2xl"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {manga.synopsis}
+              </p>
+
+              {/* Compact Reading Status Dropdown + Primary Read CTA */}
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => openReader(manga.id)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white shadow-lg transition active:scale-95"
+                  style={{
+                    backgroundColor: 'var(--accent-primary)',
+                    boxShadow: '0 6px 18px var(--accent-glow)',
+                  }}
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  {progress && progress.currentChapterNumber > 1
+                    ? `Resume Ch. ${progress.currentChapterNumber}`
+                    : 'Start Reading Ch. 1'}
+                </button>
+
+                <label className="sr-only" htmlFor="reading-status-select">
+                  Reading Status
+                </label>
+                <select
+                  id="reading-status-select"
+                  value={currentReadingStatus}
+                  onChange={(e) =>
+                    setReadingStatus(
+                      manga.id,
+                      e.target.value as ReadingStatus
+                    )
+                  }
+                  className="px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold border focus:outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <option value="None">Add to List...</option>
+                  <option value="Reading">Reading</option>
+                  <option value="Plan to Read">Plan to Read</option>
+                  <option value="Completed">Completed</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Workers AI Universe Reading Order & Spoiler-Safe Glossary Section */}
+      {(aiFeatures.universeOrder || aiFeatures.glossary) && (
+        <section className="max-w-4xl mx-auto px-4 pb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* 1. Franchise / Universe Reading-Order Card (/universe-order) */}
+          {aiFeatures.universeOrder && (
+            <div className="yomi-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <GitBranch
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--accent-primary)' }}
+                  />
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold truncate">
+                      {universeOrder?.universeName ||
+                        'Franchise & Universe Order'}
+                    </h2>
+                    <p
+                      className="text-[11px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Chronological &amp; spin-off continuity guide (/universe-order)
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void fetchUniverseGuide()}
+                  disabled={universeLoading}
+                  title="Refresh universe order"
+                  className="p-1.5 rounded-lg border shrink-0 disabled:opacity-50"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${universeLoading ? 'animate-spin' : ''}`}
+                  />
+                </button>
+              </div>
+
+              {universeLoading ? (
+                <div className="py-6 flex items-center justify-center gap-2 text-xs">
+                  <Loader2
+                    className="w-4 h-4 animate-spin"
+                    style={{ color: 'var(--accent-primary)' }}
+                  />
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    Mapping author &amp; franchise continuity...
+                  </span>
+                </div>
+              ) : universeOrder ? (
+                <div className="space-y-2.5">
+                  <p
+                    className="text-xs leading-relaxed"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {universeOrder.summary}
+                  </p>
+
+                  <div className="space-y-1.5">
+                    {universeOrder.entries.map((entry) => {
+                      const catalogMatch = !entry.isCurrent
+                        ? catalog.find(
+                            (c) =>
+                              c.id !== manga.id &&
+                              (entry.title
+                                .toLowerCase()
+                                .includes(c.title.toLowerCase()) ||
+                                c.title
+                                  .toLowerCase()
+                                  .includes(entry.title.toLowerCase()))
+                          )
+                        : undefined;
+
+                      return (
+                        <div
+                          key={`${entry.order}-${entry.title}`}
+                          className="rounded-xl px-3 py-2 border flex items-start justify-between gap-2.5"
+                          style={{
+                            backgroundColor: entry.isCurrent
+                              ? 'var(--accent-soft)'
+                              : 'var(--bg-primary)',
+                            borderColor: entry.isCurrent
+                              ? 'var(--accent-primary)'
+                              : 'var(--border-subtle)',
+                          }}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <span
+                              className="w-5 h-5 rounded-full text-[10px] font-extrabold flex items-center justify-center shrink-0 mt-0.5 text-white"
+                              style={{
+                                backgroundColor: entry.isCurrent
+                                  ? 'var(--accent-primary)'
+                                  : 'rgba(148, 163, 184, 0.35)',
+                              }}
+                            >
+                              {entry.order}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-bold">
+                                  {entry.title}
+                                </span>
+                                <span
+                                  className="px-1.5 py-0.2 rounded text-[10px] font-semibold border"
+                                  style={{
+                                    borderColor: 'var(--border-subtle)',
+                                    color: 'var(--text-muted)',
+                                  }}
+                                >
+                                  {entry.relation}
+                                </span>
+                              </div>
+                              {entry.note && (
+                                <p
+                                  className="text-[11px] mt-0.5 leading-snug"
+                                  style={{ color: 'var(--text-secondary)' }}
+                                >
+                                  {entry.note}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {catalogMatch && (
+                            <button
+                              type="button"
+                              onClick={() => openBookDetail(catalogMatch.id)}
+                              className="px-2 py-1 rounded-lg text-[10px] font-bold shrink-0 text-white"
+                              style={{
+                                backgroundColor: 'var(--accent-primary)',
+                              }}
+                            >
+                              Open
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {universeOrder.statusNote && (
+                    <div
+                      className="text-[10px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {universeOrder.statusNote}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {/* 2. Chapter-Bounded Character / Faction Glossary (/glossary) */}
+          {aiFeatures.glossary && (
+            <div className="yomi-card rounded-2xl p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BookOpen
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--accent-primary)' }}
+                  />
+                  <div>
+                    <h2 className="text-sm font-bold">
+                      Spoiler-Safe Lore Glossary
+                    </h2>
+                    <p
+                      className="text-[11px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Never reveals events past your checkpoint (/glossary)
+                    </p>
+                  </div>
+                </div>
+
+                <span
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent-primary)',
+                  }}
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  ≤ Ch. {currentBoundedChapter}
+                </span>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void runGlossaryLookup();
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <div
+                  className="flex items-center gap-2 flex-1 px-3 py-2 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-primary)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <Search
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={glossaryQuery}
+                    onChange={(e) => setGlossaryQuery(e.target.value)}
+                    placeholder="Character, faction, blade, skill..."
+                    className="w-full bg-transparent text-xs focus:outline-none"
+                    style={{ color: 'var(--text-primary)' }}
+                  />
+                  {glossaryQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear glossary query"
+                      onClick={() => {
+                        setGlossaryQuery('');
+                        setGlossaryResult(null);
+                      }}
+                    >
+                      <X
+                        className="w-3.5 h-3.5"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={glossaryLoading || !glossaryQuery.trim()}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-white shrink-0 disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  {glossaryLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    'Lookup'
+                  )}
+                </button>
+              </form>
+
+              {/* Quick-tap Character & Faction Chips */}
+              <div className="flex flex-wrap gap-1.5">
+                {suggestedGlossaryChips.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => void runGlossaryLookup(chip)}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition hover:opacity-90"
+                    style={{
+                      backgroundColor: 'var(--bg-primary)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+
+              {glossaryResult ? (
+                <div
+                  className="rounded-xl p-3 border space-y-2"
+                  style={{
+                    backgroundColor: 'var(--bg-primary)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div>
+                      <div className="text-xs font-extrabold">
+                        {glossaryResult.queryTerm}
+                      </div>
+                      <div
+                        className="text-[11px] font-medium"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {glossaryResult.shortRole}
+                      </div>
+                    </div>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        color: 'var(--accent-primary)',
+                      }}
+                    >
+                      {glossaryResult.category}
+                    </span>
+                  </div>
+
+                  <p
+                    className="text-xs leading-relaxed"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    {glossaryResult.definition}
+                  </p>
+
+                  {glossaryResult.knownFacts.length > 0 && (
+                    <ul
+                      className="space-y-1 text-[11px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {glossaryResult.knownFacts.map((fact, idx) => (
+                        <li key={idx} className="flex items-start gap-1.5">
+                          <Sparkles
+                            className="w-3 h-3 mt-0.5 shrink-0"
+                            style={{ color: 'var(--accent-primary)' }}
+                          />
+                          <span>{fact}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div
+                    className="text-[10px] pt-1 border-t flex flex-wrap items-center justify-between gap-1"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <span>{glossaryResult.spoilerShieldNote}</span>
+                    {glossaryResult.statusNote && (
+                      <span>{glossaryResult.statusNote}</span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <p
+                  className="text-[11px] leading-relaxed"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Tap a character or faction above (or type any term) to get a
+                  recall card strictly capped at Chapter {currentBoundedChapter}.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Chapters Section */}
+      <section className="max-w-4xl mx-auto px-4 pb-16 space-y-4">
+        {/* Source Diagnostics Badge for this series' source if an error occurred */}
+        <SourceDiagnosticBadge
+          sourceName={manga.sourceName}
+          onRetry={reloadChapters}
+        />
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-bold">
+              Chapters ({chapters.length || manga.totalChapters})
+            </h2>
+            <span
+              className="text-xs font-medium"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              • {manga.sourceName}
+            </span>
+          </div>
+
+          {/* Fast Number-Based Search + Sort Toggle */}
+          <div className="flex items-center gap-2">
+            <div
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl border flex-1 sm:w-44"
+              style={{
+                backgroundColor: 'var(--bg-card)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <Search
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                inputMode="numeric"
+                value={chapterSearch}
+                onChange={(e) => setChapterSearch(e.target.value)}
+                placeholder="Jump to Ch. #"
+                className="w-full bg-transparent text-xs focus:outline-none"
+                style={{ color: 'var(--text-primary)' }}
+              />
+              {chapterSearch && (
+                <button
+                  type="button"
+                  aria-label="Clear chapter search"
+                  onClick={() => setChapterSearch('')}
+                >
+                  <X
+                    className="w-3.5 h-3.5"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSortDesc((v) => !v)}
+              className="yomi-card inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0"
+            >
+              <ArrowDownUp className="w-3.5 h-3.5" />
+              {sortDesc ? 'Newest' : 'Oldest'}
+            </button>
+          </div>
+        </div>
+
+        {/* Chapter Range Pagination Tabs (e.g. 1-50, 51-100) */}
+        {!chapterSearch && chapterRanges.length > 1 && (
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            {chapterRanges.map((range, idx) => {
+              const active = idx === selectedRangeIndex;
+              return (
+                <button
+                  key={range.label}
+                  type="button"
+                  onClick={() => setSelectedRangeIndex(idx)}
+                  className="shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition"
+                  style={{
+                    backgroundColor: active
+                      ? 'var(--accent-primary)'
+                      : 'var(--bg-card)',
+                    borderColor: active
+                      ? 'var(--accent-primary)'
+                      : 'var(--border-subtle)',
+                    color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                  }}
+                >
+                  {range.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Chapter List */}
+        {loadingChapters ? (
+          <div className="space-y-2">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div
+                key={i}
+                className="yomi-card h-14 rounded-xl animate-pulse"
+              />
+            ))}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {displayedChapters.map((ch) => {
+              const isCurrent = progress?.currentChapterNumber === ch.number;
+              const isCached = cachedIds.has(ch.id);
+              const isCaching = cachingChapterId === ch.id;
+
+              return (
+                <div
+                  key={ch.id}
+                  className="yomi-card rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+                  style={{
+                    borderColor: isCurrent
+                      ? 'var(--accent-primary)'
+                      : 'var(--border-subtle)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => openReader(manga.id, ch.number, 1)}
+                    className="flex-1 min-w-0 text-left"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs sm:text-sm font-bold truncate">
+                        {ch.title}
+                      </span>
+                      {isCurrent && (
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[10px] font-bold"
+                          style={{
+                            backgroundColor: 'var(--accent-soft)',
+                            color: 'var(--accent-primary)',
+                          }}
+                        >
+                          Current
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className="text-[11px] mt-0.5"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {new Date(ch.uploadedAt).toLocaleDateString()} •{' '}
+                      {ch.pageCount} pages
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-label={
+                      isCached ? 'Chapter cached offline' : 'Cache chapter offline'
+                    }
+                    onClick={() => void handleCacheChapter(ch)}
+                    className="p-2 rounded-lg border transition shrink-0"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      color: isCached
+                        ? 'var(--accent-primary)'
+                        : 'var(--text-muted)',
+                    }}
+                  >
+                    {isCached ? (
+                      <Check className="w-4 h-4" />
+                    ) : (
+                      <Download
+                        className={`w-4 h-4 ${isCaching ? 'animate-bounce' : ''}`}
+                      />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

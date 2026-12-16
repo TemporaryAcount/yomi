@@ -1,0 +1,167 @@
+import React, { useMemo } from 'react';
+import { ArrowRight, Flame, RefreshCw } from 'lucide-react';
+import { ContinueReadingShelf } from '../components/ContinueReadingShelf';
+import { MangaCard } from '../components/MangaCard';
+import { SourceDiagnosticBadge } from '../components/SourceDiagnosticBadge';
+import { SpotlightCarousel } from '../components/SpotlightCarousel';
+import { useLibraryStore } from '../store/libraryStore';
+
+export const HomePage: React.FC = () => {
+  const catalog = useLibraryStore((s) => s.catalog);
+  const progressMap = useLibraryStore((s) => s.progressMap);
+  const vaultEnabled = useLibraryStore((s) => s.vaultEnabled);
+  const vaultUnlocked = useLibraryStore((s) => s.vaultUnlocked);
+  const backendStatus = useLibraryStore((s) => s.backendStatus);
+  const backendLatencyMs = useLibraryStore((s) => s.backendLatencyMs);
+  const backendVersion = useLibraryStore((s) => s.backendVersion);
+  const checkBackendAndAutoSync = useLibraryStore(
+    (s) => s.checkBackendAndAutoSync
+  );
+  const openReader = useLibraryStore((s) => s.openReader);
+  const openBookDetail = useLibraryStore((s) => s.openBookDetail);
+  const setActiveTab = useLibraryStore((s) => s.setActiveTab);
+  const getSpotlightQueue = useLibraryStore((s) => s.getSpotlightQueue);
+  const getContinueReadingList = useLibraryStore(
+    (s) => s.getContinueReadingList
+  );
+
+  const spotlightEntries = useMemo(
+    () => getSpotlightQueue(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalog, progressMap, vaultEnabled, vaultUnlocked]
+  );
+
+  const continueReadingItems = useMemo(
+    () => getContinueReadingList(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalog, progressMap, vaultEnabled, vaultUnlocked]
+  );
+
+  const trendingSample = useMemo(() => {
+    const allowNsfw = vaultEnabled && vaultUnlocked;
+    return (allowNsfw ? catalog : catalog.filter((m) => !m.isNsfw))
+      .slice()
+      .sort((a, b) => (b.trendingScore ?? 0) - (a.trendingScore ?? 0))
+      .slice(0, 6);
+  }, [catalog, vaultEnabled, vaultUnlocked]);
+
+  const isConnected = backendStatus === 'connected';
+  const isChecking = backendStatus === 'checking';
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 pt-4 pb-24 space-y-6">
+      {/* Header: Brand Wordmark + Live Backend Ping */}
+      <header className="flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div
+            className="w-8 h-8 rounded-xl flex items-center justify-center font-black text-sm text-white shadow-md"
+            style={{
+              backgroundColor: 'var(--accent-primary)',
+              boxShadow: '0 4px 14px var(--accent-glow)',
+            }}
+          >
+            よ
+          </div>
+          <div>
+            <h1 className="text-xl font-black tracking-[0.22em] leading-none">
+              YOMI
+            </h1>
+            <p
+              className="text-[10px] font-medium tracking-wider uppercase mt-0.5"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Manga &amp; Manhwa Reader
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void checkBackendAndAutoSync()}
+          title="Ping Suwayomi backend"
+          className="yomi-card inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold active:scale-95"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isChecking
+                ? 'bg-amber-400 animate-pulse'
+                : isConnected
+                  ? 'bg-emerald-400 shadow-[0_0_8px_#10B981]'
+                  : 'bg-rose-500 shadow-[0_0_8px_#EF4444]'
+            }`}
+          />
+          <span>
+            {isChecking
+              ? 'Pinging...'
+              : isConnected
+                ? `Suwayomi${backendVersion ? ` ${backendVersion}` : ''}${backendLatencyMs ? ` (${backendLatencyMs}ms)` : ''}`
+                : 'Offline'}
+          </span>
+          <RefreshCw
+            className={`w-3 h-3 ${isChecking ? 'animate-spin' : ''}`}
+            style={{ color: 'var(--text-muted)' }}
+          />
+        </button>
+      </header>
+
+      {/* Friendly AI Source Diagnostics Badge if any source request failed */}
+      <SourceDiagnosticBadge
+        onRetry={() => void checkBackendAndAutoSync()}
+        compact
+      />
+
+      {/* Featured Spotlight Carousel (Isolated DOM state) */}
+      <SpotlightCarousel
+        entries={spotlightEntries}
+        progressMap={progressMap}
+        onReadNow={(id) => openReader(id)}
+        onOpenDetails={(id) => openBookDetail(id)}
+        variant="home"
+      />
+
+      {/* Continue Reading Shelf */}
+      <ContinueReadingShelf
+        items={continueReadingItems}
+        onResume={(mangaId, chapterNum, page) =>
+          openReader(mangaId, chapterNum, page)
+        }
+        onOpenDetail={(mangaId) => openBookDetail(mangaId)}
+      />
+
+      {/* Trending Catalog Preview */}
+      <section aria-label="Popular Picks" className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Flame
+              className="w-4 h-4"
+              style={{ color: 'var(--accent-primary)' }}
+            />
+            <h2 className="text-base sm:text-lg font-bold tracking-tight">
+              Popular Right Now
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('discover')}
+            className="inline-flex items-center gap-1 text-xs font-semibold transition hover:opacity-80"
+            style={{ color: 'var(--accent-primary)' }}
+          >
+            Browse Catalog
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+          {trendingSample.map((manga) => (
+            <MangaCard
+              key={manga.id}
+              manga={manga}
+              progress={progressMap[manga.id]}
+              onSelect={(id) => openBookDetail(id)}
+            />
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};
