@@ -145,7 +145,7 @@ interface LibraryState {
   closeReader: () => void;
 
   // Source & Discover Actions
-  setSelectedSourceId: (sourceId: string) => void;
+  setSelectedSourceId: (sourceId: string | null) => void;
   loadDiscoverFeed: (params: {
     sourceId?: string;
     type: 'POPULAR' | 'LATEST' | 'SEARCH';
@@ -254,7 +254,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   setSelectedSourceId: (sourceId) => {
     set({ selectedSourceId: sourceId });
-    void yomiStorage.set(SELECTED_SOURCE_STORAGE_KEY, sourceId);
+    if (sourceId) {
+      void yomiStorage.set(SELECTED_SOURCE_STORAGE_KEY, sourceId);
+    } else {
+      void yomiStorage.remove(SELECTED_SOURCE_STORAGE_KEY);
+    }
   },
 
   loadDiscoverFeed: async ({
@@ -273,37 +277,84 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     set({ discoverLoading: true, discoverError: null });
 
-    if (searchAllSources && type === 'SEARCH' && query?.trim()) {
-      const searchTargets = visibleSources.filter((s) => s.id !== '0');
-      const res = await searchAllInstalledSources({
-        sources: searchTargets.length > 0 ? searchTargets : visibleSources,
-        query: query.trim(),
-        page,
-      });
+    const activeSourceId = sourceId !== undefined ? sourceId : selectedSourceId;
+
+    // If no specific source is selected (or searchAllSources is enabled), pull from all installed sources
+    if (!activeSourceId || searchAllSources) {
+      const targetSources = visibleSources.filter((s) => s.id !== '0');
+      const pool = targetSources.length > 0 ? targetSources : visibleSources;
+      if (pool.length === 0) {
+        set({
+          discoverLoading: false,
+          discoverHasNextPage: false,
+          discoverError: 'No Suwayomi sources available yet.',
+        });
+        return;
+      }
+
+      if (type === 'SEARCH' && query?.trim()) {
+        const res = await searchAllInstalledSources({
+          sources: pool,
+          query: query.trim(),
+          page,
+        });
+        set((state) => {
+          const byId = new Map(
+            (append ? state.catalog : state.catalog.filter((m) => m.inLibrary)).map(
+              (m) => [m.id, m]
+            )
+          );
+          for (const item of res.mangas) {
+            const prev = byId.get(item.id);
+            byId.set(item.id, prev ? mergeMangaEntry(prev, item) : item);
+          }
+          return {
+            catalog: Array.from(byId.values()),
+            discoverLoading: false,
+            discoverHasNextPage: res.hasNextPage,
+          };
+        });
+        return;
+      }
+
+      // Aggregated POPULAR / LATEST across installed sources
+      const feedTargets = pool.slice(0, 5);
+      const results = await Promise.allSettled(
+        feedTargets.map((src) =>
+          fetchSourceMangaList({
+            sourceId: src.id,
+            sourceName: src.displayName,
+            type: type === 'SEARCH' ? 'POPULAR' : type,
+            page,
+          })
+        )
+      );
 
       set((state) => {
-        const byId = new Map(state.catalog.map((m) => [m.id, m]));
-        for (const item of res.mangas) {
-          const prev = byId.get(item.id);
-          byId.set(item.id, prev ? mergeMangaEntry(prev, item) : item);
+        const byId = new Map(
+          (append ? state.catalog : state.catalog.filter((m) => m.inLibrary)).map(
+            (m) => [m.id, m]
+          )
+        );
+        let anyMore = false;
+        let rank = 0;
+        for (const res of results) {
+          if (res.status !== 'fulfilled') continue;
+          if (res.value.hasNextPage) anyMore = true;
+          for (const item of res.value.mangas) {
+            const prev = byId.get(item.id);
+            const scored = {
+              ...item,
+              trendingScore: Math.max(50, 99 - ((page - 1) * 20 + rank++)),
+            };
+            byId.set(item.id, prev ? mergeMangaEntry(prev, scored) : scored);
+          }
         }
         return {
           catalog: Array.from(byId.values()),
           discoverLoading: false,
-          discoverHasNextPage: res.hasNextPage,
+          discoverHasNextPage: anyMore,
         };
-      });
-      return;
-    }
-
-    const activeSourceId =
-      sourceId ?? selectedSourceId ?? visibleSources[0]?.id ?? null;
-
-    if (!activeSourceId) {
-      set({
-        discoverLoading: false,
-        discoverHasNextPage: false,
-        discoverError: 'No Suwayomi sources available yet.',
       });
       return;
     }
@@ -628,24 +679,15 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     ]);
 
     const currentSourceId = get().selectedSourceId;
-    const allowNsfw = get().vaultEnabled && get().vaultUnlocked;
-    const defaultSource =
-      liveSources.find(
-        (s) =>
-          s.id !== '0' &&
-          (allowNsfw || !s.isNsfw) &&
-          (s.lang === 'en' || s.lang === 'all')
-      ) ??
-      liveSources.find((s) => s.id !== '0' && (allowNsfw || !s.isNsfw)) ??
-      liveSources[0];
-
     const resolvedSourceId =
       currentSourceId && liveSources.some((s) => s.id === currentSourceId)
         ? currentSourceId
-        : defaultSource?.id ?? null;
+        : null;
 
     if (resolvedSourceId) {
       void yomiStorage.set(SELECTED_SOURCE_STORAGE_KEY, resolvedSourceId);
+    } else {
+      void yomiStorage.remove(SELECTED_SOURCE_STORAGE_KEY);
     }
 
     set((state) => {
@@ -689,10 +731,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       };
     });
 
-    // Fetch live Popular feed from the active source so Home & Discover populate immediately
-    if (resolvedSourceId) {
+    // Fetch live Popular feed from the selected source (or all sources if none selected)
+    if (liveSources.length > 0) {
       await get().loadDiscoverFeed({
-        sourceId: resolvedSourceId,
+        sourceId: resolvedSourceId ?? undefined,
         type: 'POPULAR',
         page: 1,
         append: true,

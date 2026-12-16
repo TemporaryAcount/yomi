@@ -1,6 +1,6 @@
 {
-  "version": "1.2.2",
-  "buildDate": "2026-12-16T02:02:00Z",
+  "version": "1.2.3",
+  "buildDate": "2026-12-16T02:06:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Added CORS headers, CapacitorUpdater native OTA bundle zip, and releaseNotes parsing"
+  "releaseNotes": "Moved Active Suwayomi Source selector to Settings and defaulted Discover to all installed sources"
 }

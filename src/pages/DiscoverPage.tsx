@@ -3,7 +3,6 @@ import {
   Check,
   Clock,
   Flame,
-  Globe,
   Loader2,
   RefreshCw,
   Search,
@@ -52,7 +51,6 @@ export const DiscoverPage: React.FC = () => {
   const openReader = useLibraryStore((s) => s.openReader);
   const openBookDetail = useLibraryStore((s) => s.openBookDetail);
   const setActiveTab = useLibraryStore((s) => s.setActiveTab);
-  const setSelectedSourceId = useLibraryStore((s) => s.setSelectedSourceId);
   const loadDiscoverFeed = useLibraryStore((s) => s.loadDiscoverFeed);
   const checkBackendAndAutoSync = useLibraryStore(
     (s) => s.checkBackendAndAutoSync
@@ -66,7 +64,6 @@ export const DiscoverPage: React.FC = () => {
   const [activeFeedTab, setActiveFeedTab] = useState<CatalogTab>('popular');
   const [searchMode, setSearchMode] = useState<'standard' | 'vibe'>('standard');
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchAllSources, setSearchAllSources] = useState(false);
   const [currentPageNum, setCurrentPageNum] = useState(1);
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
@@ -106,9 +103,9 @@ export const DiscoverPage: React.FC = () => {
 
   const activeSource = useMemo(
     () =>
-      visibleSources.find((s) => s.id === selectedSourceId) ??
-      visibleSources[0] ??
-      null,
+      selectedSourceId
+        ? visibleSources.find((s) => s.id === selectedSourceId) ?? null
+        : null,
     [visibleSources, selectedSourceId]
   );
 
@@ -117,22 +114,11 @@ export const DiscoverPage: React.FC = () => {
     return allowNsfw ? catalog : catalog.filter((m) => !m.isNsfw);
   }, [catalog, vaultEnabled, vaultUnlocked]);
 
-  const handleSelectSource = (srcId: string) => {
-    setSelectedSourceId(srcId);
-    setCurrentPageNum(1);
-    setSearchQuery('');
-    void loadDiscoverFeed({
-      sourceId: srcId,
-      type: activeFeedTab === 'popular' ? 'POPULAR' : 'LATEST',
-      page: 1,
-    });
-  };
-
   const handleSwitchFeedTab = (tab: CatalogTab) => {
     setActiveFeedTab(tab);
     setCurrentPageNum(1);
     void loadDiscoverFeed({
-      sourceId: activeSource?.id,
+      sourceId: activeSource?.id ?? undefined,
       type: tab === 'popular' ? 'POPULAR' : 'LATEST',
       page: 1,
     });
@@ -144,18 +130,17 @@ export const DiscoverPage: React.FC = () => {
     setCurrentPageNum(1);
     if (!q) {
       void loadDiscoverFeed({
-        sourceId: activeSource?.id,
+        sourceId: activeSource?.id ?? undefined,
         type: activeFeedTab === 'popular' ? 'POPULAR' : 'LATEST',
         page: 1,
       });
       return;
     }
     void loadDiscoverFeed({
-      sourceId: activeSource?.id,
+      sourceId: activeSource?.id ?? undefined,
       type: 'SEARCH',
       page: 1,
       query: q,
-      searchAllSources,
     });
   };
 
@@ -164,7 +149,7 @@ export const DiscoverPage: React.FC = () => {
     setCurrentPageNum(nextPage);
     const q = searchQuery.trim();
     void loadDiscoverFeed({
-      sourceId: activeSource?.id,
+      sourceId: activeSource?.id ?? undefined,
       type: q
         ? 'SEARCH'
         : activeFeedTab === 'popular'
@@ -172,7 +157,6 @@ export const DiscoverPage: React.FC = () => {
           : 'LATEST',
       page: nextPage,
       query: q || undefined,
-      searchAllSources: Boolean(q && searchAllSources),
       append: true,
     });
   };
@@ -395,78 +379,13 @@ export const DiscoverPage: React.FC = () => {
         sourceName={activeSource?.displayName}
         onRetry={() =>
           void loadDiscoverFeed({
-            sourceId: activeSource?.id,
+            sourceId: activeSource?.id ?? undefined,
             type: activeFeedTab === 'popular' ? 'POPULAR' : 'LATEST',
             page: 1,
           })
         }
         compact
       />
-
-      {/* Live Suwayomi Source Selector */}
-      {visibleSources.length > 0 && (
-        <div className="yomi-card rounded-2xl p-3 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span
-              className="text-[11px] font-bold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              Active Suwayomi Source ({visibleSources.length} available)
-            </span>
-            <button
-              type="button"
-              onClick={() => setSearchAllSources((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition"
-              style={{
-                backgroundColor: searchAllSources
-                  ? 'var(--accent-soft)'
-                  : 'transparent',
-                borderColor: searchAllSources
-                  ? 'var(--accent-primary)'
-                  : 'var(--border-subtle)',
-                color: searchAllSources
-                  ? 'var(--accent-primary)'
-                  : 'var(--text-secondary)',
-              }}
-            >
-              <Globe className="w-3 h-3" />
-              {searchAllSources ? 'All Installed Sources: ON' : 'Search All Sources'}
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-            {visibleSources.slice(0, 18).map((src) => {
-              const isSelected = activeSource?.id === src.id;
-              return (
-                <button
-                  key={src.id}
-                  type="button"
-                  onClick={() => handleSelectSource(src.id)}
-                  className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition"
-                  style={{
-                    backgroundColor: isSelected
-                      ? 'var(--accent-primary)'
-                      : 'var(--bg-primary)',
-                    borderColor: isSelected
-                      ? 'var(--accent-primary)'
-                      : 'var(--border-subtle)',
-                    color: isSelected ? '#FFFFFF' : 'var(--text-secondary)',
-                  }}
-                >
-                  {src.iconUrl && (
-                    <img
-                      src={src.iconUrl}
-                      alt=""
-                      className="w-4 h-4 rounded object-contain"
-                    />
-                  )}
-                  <span>{src.displayName}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
 
       {/* AI Metadata / Tag / 18+ Classification Helper (/classify) */}
       {classifierOpen && aiFeatures.classification && (
@@ -866,9 +785,9 @@ export const DiscoverPage: React.FC = () => {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={
-                      searchAllSources
-                        ? 'Search across all installed sources...'
-                        : `Search ${activeSource?.name ?? 'Suwayomi'}...`
+                      activeSource
+                        ? `Search ${activeSource.name}...`
+                        : 'Search across all installed sources...'
                     }
                     className="w-full bg-transparent text-xs sm:text-sm focus:outline-none"
                     style={{ color: 'var(--text-primary)' }}

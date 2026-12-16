@@ -160,6 +160,10 @@ export const SettingsPage: React.FC = () => {
   );
 
   const repoSyncStatus = useLibraryStore((s) => s.repoSyncStatus);
+  const sources = useLibraryStore((s) => s.sources);
+  const selectedSourceId = useLibraryStore((s) => s.selectedSourceId);
+  const setSelectedSourceId = useLibraryStore((s) => s.setSelectedSourceId);
+  const loadDiscoverFeed = useLibraryStore((s) => s.loadDiscoverFeed);
   const extensions = useLibraryStore((s) => s.extensions);
   const installingPkg = useLibraryStore((s) => s.installingPkg);
   const refreshExtensions = useLibraryStore((s) => s.refreshExtensions);
@@ -203,7 +207,19 @@ export const SettingsPage: React.FC = () => {
   const workerUrlDraft = workerUrlEdited ?? workersAiUrl;
   const apiKeyDraft = apiKeyEdited ?? apiKey;
 
-  // PIN modal state for 18+ Vault
+  const visibleSources = useMemo(() => {
+    const allowNsfw = vaultEnabled && vaultUnlocked;
+    return allowNsfw ? sources : sources.filter((s) => !s.isNsfw);
+  }, [sources, vaultEnabled, vaultUnlocked]);
+
+  const handleSelectActiveSource = (sourceId: string | null) => {
+    setSelectedSourceId(sourceId);
+    void loadDiscoverFeed({
+      sourceId: sourceId ?? undefined,
+      type: 'POPULAR',
+      page: 1,
+    });
+  };
   const [pinModalOpen, setPinModalOpen] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState(false);
@@ -1057,6 +1073,78 @@ export const SettingsPage: React.FC = () => {
         </div>
 
         <SourceDiagnosticBadge onRetry={() => void refreshExtensions()} />
+
+        {/* Active Suwayomi Source Selector (Default: All Installed Sources) */}
+        {visibleSources.length > 0 && (
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between gap-2">
+              <div
+                className="text-[11px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Active Suwayomi Source ({visibleSources.length} available)
+              </div>
+              <span
+                className="text-[11px] font-semibold"
+                style={{ color: 'var(--accent-primary)' }}
+              >
+                {selectedSourceId
+                  ? visibleSources.find((s) => s.id === selectedSourceId)
+                      ?.displayName ?? 'Custom Source'
+                  : 'All Installed Sources'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={() => handleSelectActiveSource(null)}
+                className="shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold border transition"
+                style={{
+                  backgroundColor: !selectedSourceId
+                    ? 'var(--accent-primary)'
+                    : 'var(--bg-primary)',
+                  borderColor: !selectedSourceId
+                    ? 'var(--accent-primary)'
+                    : 'var(--border-subtle)',
+                  color: !selectedSourceId ? '#FFFFFF' : 'var(--text-secondary)',
+                }}
+              >
+                All Sources
+              </button>
+
+              {visibleSources.slice(0, 24).map((src) => {
+                const active = selectedSourceId === src.id;
+                return (
+                  <button
+                    key={src.id}
+                    type="button"
+                    onClick={() => handleSelectActiveSource(src.id)}
+                    className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition"
+                    style={{
+                      backgroundColor: active
+                        ? 'var(--accent-primary)'
+                        : 'var(--bg-primary)',
+                      borderColor: active
+                        ? 'var(--accent-primary)'
+                        : 'var(--border-subtle)',
+                      color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {src.iconUrl && (
+                      <img
+                        src={src.iconUrl}
+                        alt=""
+                        className="w-4 h-4 rounded object-contain"
+                      />
+                    )}
+                    <span>{src.displayName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Live Suwayomi Extensions Search & External APK Install */}
         <div className="space-y-3 pt-1">
