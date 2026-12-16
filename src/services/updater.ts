@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
-export const APP_VERSION = '1.2.15';
+export const APP_VERSION = '1.2.16';
 export const INSTALLED_APP_VERSION = APP_VERSION;
 
 export const VERSION_MANIFEST_URL =
@@ -18,6 +18,7 @@ export interface UpdateCheckResult {
   releaseNotes?: string;
   downloadUrl?: string;
   bundleUrl?: string;
+  checksum?: string;
   checkedAt: number;
   message: string;
 }
@@ -64,6 +65,7 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
           releaseNotes?: string;
           notes?: string;
           bundleUrl?: string;
+          checksum?: string;
           url?: string;
         };
         if (manifest.version) {
@@ -77,6 +79,7 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
             releaseNotes: notes,
             downloadUrl: manifest.url,
             bundleUrl: manifest.bundleUrl || DEFAULT_OTA_BUNDLE_URL,
+            checksum: manifest.checksum,
             checkedAt,
             message: isNewer
               ? `Yomi v${cleanVersion} is ready via OTA${notes ? `: ${notes}` : '.'}`
@@ -143,6 +146,7 @@ export async function applyUpdateAndReload(
       const bundle = await CapacitorUpdater.download({
         url: update.bundleUrl,
         version: update.latestVersion,
+        checksum: update.checksum,
       });
       await CapacitorUpdater.set(bundle);
       return null;

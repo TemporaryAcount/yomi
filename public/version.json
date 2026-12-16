@@ -1,6 +1,6 @@
 {
-  "version": "1.2.15",
-  "buildDate": "2026-12-16T02:53:00Z",
+  "version": "1.2.16",
+  "buildDate": "2026-12-16T03:03:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Constrained Chapter Jump dropdown width to fit inside the reader drawer"
+  "releaseNotes": "Include SHA-256 checksum in version.json for CapacitorUpdater OTA downloads"
 }
