@@ -1,8 +1,6 @@
-export const INSTALLED_APP_VERSION = '1.2.0';
-
-const GITHUB_RELEASE_ENDPOINT =
-  'https://api.github.com/repos/yomi-reader/yomi/releases/latest';
-const OTA_MANIFEST_ENDPOINT = '/ota-manifest.json';
+export const APP_VERSION = "1.2.0";
+export const VERSION_MANIFEST_URL = "https://yomi.rashidirogers.workers.dev/version.json";
+export const GITHUB_RELEASES_URL = "https://api.github.com/repos/TemporaryAcount/yomi/releases/latest";
 
 export interface UpdateCheckResult {
   status: 'up-to-date' | 'update-available' | 'error';
