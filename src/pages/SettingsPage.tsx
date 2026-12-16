@@ -242,6 +242,7 @@ export const SettingsPage: React.FC = () => {
 
   // Dual-tier Updater state
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
   const visibleExtensions = useMemo(() => {
@@ -1042,21 +1043,38 @@ export const SettingsPage: React.FC = () => {
           {updateInfo?.status === 'update-available' ? (
             <button
               type="button"
+              disabled={applyingUpdate}
               onClick={async () => {
-                const errMsg = await applyUpdateAndReload(updateInfo);
-                if (errMsg) {
+                setApplyingUpdate(true);
+                try {
+                  const errMsg = await applyUpdateAndReload(updateInfo);
+                  if (errMsg) {
+                    setUpdateInfo({
+                      ...updateInfo,
+                      status: 'error',
+                      message: errMsg,
+                    });
+                  }
+                } catch (e) {
                   setUpdateInfo({
                     ...updateInfo,
                     status: 'error',
-                    message: errMsg,
+                    message:
+                      e instanceof Error
+                        ? `OTA error: ${e.message}`
+                        : `OTA error: ${String(e)}`,
                   });
+                } finally {
+                  setApplyingUpdate(false);
                 }
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-60"
               style={{ backgroundColor: 'var(--accent-primary)' }}
             >
-              <Download className="w-3.5 h-3.5" />
-              Update &amp; Reload
+              <Download
+                className={`w-3.5 h-3.5 ${applyingUpdate ? 'animate-bounce' : ''}`}
+              />
+              {applyingUpdate ? 'Downloading OTA...' : 'Update & Reload'}
             </button>
           ) : (
             <button

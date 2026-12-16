@@ -836,6 +836,32 @@ const ReaderCanvas: React.FC<{
                   />
                 </div>
               ))}
+
+              {/* End-of-Chapter Previous / Next Navigation */}
+              <div className="w-full px-4 py-8 flex items-center justify-between gap-3 bg-black/90 border-t border-white/10">
+                <button
+                  type="button"
+                  disabled={currentChapter.number <= 1}
+                  onClick={() => goToChapter(currentChapter.number - 1)}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-bold border border-white/15 text-white bg-white/5 hover:bg-white/10 disabled:opacity-35"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  Previous Chapter
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    currentChapter.number >=
+                    Math.max(manga.totalChapters, chapters.length)
+                  }
+                  onClick={() => goToChapter(currentChapter.number + 1)}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-xs sm:text-sm font-bold text-white disabled:opacity-35"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  Next Chapter
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
           </div>
         ) : layoutMode === 'spread' ? (
@@ -1085,6 +1111,37 @@ const ReaderCanvas: React.FC<{
           ) : null}
         </section>
       )}
+
+      {/* End-of-Chapter Previous / Next Bar for Paged & Spread Modes */}
+      {!loadingPages &&
+        pages.length > 0 &&
+        layoutMode !== 'webtoon' &&
+        currentPage >= totalPages && (
+          <div className="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-2 rounded-2xl bg-black/85 backdrop-blur-md border border-white/15 shadow-2xl">
+            <button
+              type="button"
+              disabled={currentChapter.number <= 1}
+              onClick={() => goToChapter(currentChapter.number - 1)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold text-white border border-white/15 disabled:opacity-35"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              Prev Ch.
+            </button>
+            <button
+              type="button"
+              disabled={
+                currentChapter.number >=
+                Math.max(manga.totalChapters, chapters.length)
+              }
+              onClick={() => goToChapter(currentChapter.number + 1)}
+              className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white disabled:opacity-35"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              Next Ch.
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
       {/* Right-Side Reader Controls (hidden by default; double-tap screen to reveal) */}
       {controlsVisible && (

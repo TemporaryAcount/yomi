@@ -1,6 +1,6 @@
 {
-  "version": "1.2.13",
-  "buildDate": "2026-12-16T02:44:00Z",
+  "version": "1.2.14",
+  "buildDate": "2026-12-16T02:48:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Clamp manga synopsis on Book Detail to 4 lines with optional Read more toggle"
+  "releaseNotes": "Added Previous/Next Chapter buttons at end of chapters and detailed OTA download progress/error state"
 }
