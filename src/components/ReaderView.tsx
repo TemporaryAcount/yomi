@@ -106,6 +106,7 @@ const ReaderCanvas: React.FC<{
     cached: boolean;
   }>({ chapterId: '', pages: [], cached: false });
   const [currentPage, setCurrentPage] = useState(session.page);
+  const [controlsVisible, setControlsVisible] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   // Smart format-aware layout mode initialized per Manga (RTL) vs Manhwa (Webtoon)
@@ -163,6 +164,7 @@ const ReaderCanvas: React.FC<{
   const webtoonContainerRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Array<HTMLDivElement | null>>([]);
   const touchStartX = useRef<number | null>(null);
+  const lastTapTimeRef = useRef<number>(0);
 
   // Stop any browser TTS when closing narration or unmounting
   useEffect(() => {
@@ -686,12 +688,22 @@ const ReaderCanvas: React.FC<{
     Math.max(2, (currentPage / totalPages) * 100)
   );
 
-  // Silent tap zones on canvas (zero pop-ups on screen tap)
+  // Double-tap anywhere on the canvas to reveal/hide right-side controls;
+  // single-tap left/right edges steps pages in paged/spread modes.
   const handleCanvasTap = (e: React.MouseEvent<HTMLDivElement>) => {
     if (drawerOpen) {
       setDrawerOpen(false);
       return;
     }
+
+    const now = Date.now();
+    if (now - lastTapTimeRef.current < 300) {
+      lastTapTimeRef.current = 0;
+      setControlsVisible((v) => !v);
+      return;
+    }
+    lastTapTimeRef.current = now;
+
     if (layoutMode === 'webtoon') return;
 
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1074,64 +1086,67 @@ const ReaderCanvas: React.FC<{
         </section>
       )}
 
-      {/* Unobtrusive Bottom-Left AI Quick Pills */}
-      {anyReaderAiEnabled && (
-        <div className="fixed left-3.5 bottom-4 z-30 flex items-center gap-1.5">
-          {aiFeatures.pageTranslation && (
-            <button
-              type="button"
-              onClick={() => setTranslationEnabled((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold backdrop-blur-md border shadow-xl transition active:scale-95 ${
-                translationEnabled
-                  ? 'bg-emerald-600/90 text-white border-emerald-400/60'
-                  : 'bg-black/75 text-white/90 border-white/15 hover:bg-black/90'
-              }`}
-            >
-              <Languages className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Translate</span>
-            </button>
+      {/* Right-Side Reader Controls (hidden by default; double-tap screen to reveal) */}
+      {controlsVisible && (
+        <div className="fixed right-3.5 bottom-4 z-30 flex flex-col items-end gap-2">
+          {anyReaderAiEnabled && (
+            <div className="flex flex-col items-end gap-1.5">
+              {aiFeatures.pageTranslation && (
+                <button
+                  type="button"
+                  onClick={() => setTranslationEnabled((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold backdrop-blur-md border shadow-xl transition active:scale-95 ${
+                    translationEnabled
+                      ? 'bg-emerald-600/90 text-white border-emerald-400/60'
+                      : 'bg-black/75 text-white/90 border-white/15 hover:bg-black/90'
+                  }`}
+                >
+                  <Languages className="w-3.5 h-3.5" />
+                  <span>Translate</span>
+                </button>
+              )}
+
+              {aiFeatures.narration && (
+                <button
+                  type="button"
+                  onClick={() => setNarrationOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold backdrop-blur-md border shadow-xl transition active:scale-95 ${
+                    narrationOpen
+                      ? 'bg-violet-600/90 text-white border-violet-400/60'
+                      : 'bg-black/75 text-white/90 border-white/15 hover:bg-black/90'
+                  }`}
+                >
+                  <MessageSquareQuote className="w-3.5 h-3.5" />
+                  <span>Narrate</span>
+                </button>
+              )}
+
+              {aiFeatures.recap && currentChapter.number > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setRecapModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold text-white/90 bg-black/75 hover:bg-black/90 backdrop-blur-md border border-white/15 shadow-xl transition active:scale-95"
+                >
+                  <BookOpenCheck className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Recap</span>
+                </button>
+              )}
+            </div>
           )}
 
-          {aiFeatures.narration && (
-            <button
-              type="button"
-              onClick={() => setNarrationOpen((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold backdrop-blur-md border shadow-xl transition active:scale-95 ${
-                narrationOpen
-                  ? 'bg-violet-600/90 text-white border-violet-400/60'
-                  : 'bg-black/75 text-white/90 border-white/15 hover:bg-black/90'
-              }`}
-            >
-              <MessageSquareQuote className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Narrate</span>
-            </button>
-          )}
-
-          {aiFeatures.recap && currentChapter.number > 1 && (
-            <button
-              type="button"
-              onClick={() => setRecapModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold text-white/90 bg-black/75 hover:bg-black/90 backdrop-blur-md border border-white/15 shadow-xl transition active:scale-95"
-            >
-              <BookOpenCheck className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Recap</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open reader controls"
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] font-bold tracking-wide text-white/95 bg-black/75 backdrop-blur-md border border-white/15 shadow-xl transition hover:bg-black/90 active:scale-95"
+          >
+            <span>
+              Ch. {currentChapter.number} • Page {currentPage}/{totalPages}
+            </span>
+            <SlidersHorizontal className="w-3 h-3 text-blue-400" />
+          </button>
         </div>
       )}
-
-      {/* Unobtrusive Bottom-Right Status Capsule */}
-      <button
-        type="button"
-        onClick={() => setDrawerOpen(true)}
-        aria-label="Open reader controls"
-        className="fixed right-3.5 bottom-4 z-30 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] font-bold tracking-wide text-white/95 bg-black/75 backdrop-blur-md border border-white/15 shadow-xl transition hover:bg-black/90 active:scale-95"
-      >
-        <span>
-          Ch. {currentChapter.number} • Page {currentPage}/{totalPages}
-        </span>
-        <SlidersHorizontal className="w-3 h-3 text-blue-400" />
-      </button>
 
       {/* Spoiler-Safe Chapter Recap Modal when resuming a series (/recap) */}
       {recapModalOpen && aiFeatures.recap && (
