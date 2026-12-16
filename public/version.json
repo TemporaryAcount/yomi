@@ -1,6 +1,6 @@
 {
-  "version": "1.2.14",
-  "buildDate": "2026-12-16T02:48:00Z",
+  "version": "1.2.15",
+  "buildDate": "2026-12-16T02:53:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Added Previous/Next Chapter buttons at end of chapters and detailed OTA download progress/error state"
+  "releaseNotes": "Constrained Chapter Jump dropdown width to fit inside the reader drawer"
 }
