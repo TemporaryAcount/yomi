@@ -21,6 +21,7 @@ export function App() {
   const checkBackendAndAutoSync = useLibraryStore(
     (s) => s.checkBackendAndAutoSync
   );
+  const autoScanEnabled = useLibraryStore((s) => s.autoScanEnabled);
   const hydrateTheme = useThemeStore((s) => s.hydrateTheme);
   const hydrateAiSettings = useAiStore((s) => s.hydrateAiSettings);
   const dismissSourceIssue = useAiStore((s) => s.dismissSourceIssue);
@@ -29,8 +30,20 @@ export function App() {
     void notifyOtaAppReady();
     void hydrateTheme();
     void hydrateAiSettings();
-    void checkBackendAndAutoSync();
-  }, [hydrateTheme, hydrateAiSettings, checkBackendAndAutoSync]);
+    if (autoScanEnabled) {
+      void checkBackendAndAutoSync();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrateTheme, hydrateAiSettings]);
+
+  // Periodic 30-minute auto-scan when enabled
+  useEffect(() => {
+    if (!autoScanEnabled) return;
+    const intervalId = window.setInterval(() => {
+      void checkBackendAndAutoSync();
+    }, 30 * 60 * 1000);
+    return () => window.clearInterval(intervalId);
+  }, [autoScanEnabled, checkBackendAndAutoSync]);
 
   useEffect(() => {
     if (backendStatus === 'connected') {

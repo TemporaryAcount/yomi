@@ -151,6 +151,8 @@ export const SettingsPage: React.FC = () => {
   const disableVault = useLibraryStore((s) => s.disableVault);
 
   const suwayomiUrl = useLibraryStore((s) => s.suwayomiUrl);
+  const autoScanEnabled = useLibraryStore((s) => s.autoScanEnabled);
+  const toggleAutoScan = useLibraryStore((s) => s.toggleAutoScan);
   const backendStatus = useLibraryStore((s) => s.backendStatus);
   const backendLatencyMs = useLibraryStore((s) => s.backendLatencyMs);
   const backendVersion = useLibraryStore((s) => s.backendVersion);
@@ -419,6 +421,34 @@ export const SettingsPage: React.FC = () => {
           sourceName="Suwayomi Server"
           onRetry={() => void updateSuwayomiServerUrl(suwayomiDraft)}
         />
+
+        <div
+          className="flex items-center justify-between gap-3 pt-2 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div>
+            <div className="text-xs font-semibold">
+              Auto-Scan Library &amp; Sources
+            </div>
+            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Automatically scans on app launch and every 30 minutes
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={toggleAutoScan}
+            className="px-3 py-1.5 rounded-lg text-[11px] font-extrabold uppercase shrink-0 transition"
+            style={{
+              backgroundColor: autoScanEnabled
+                ? 'var(--accent-primary)'
+                : 'var(--bg-primary)',
+              color: autoScanEnabled ? '#FFFFFF' : 'var(--text-muted)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            {autoScanEnabled ? 'On' : 'Off'}
+          </button>
+        </div>
       </section>
 
       {/* 2. Cloudflare Workers AI Controls (yomi-ai-worker) */}

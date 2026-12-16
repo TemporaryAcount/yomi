@@ -1,6 +1,6 @@
 {
-  "version": "1.2.8",
-  "buildDate": "2026-12-16T02:25:00Z",
+  "version": "1.2.9",
+  "buildDate": "2026-12-16T02:27:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Enable manual CapacitorUpdater OTA mode in capacitor.config.ts"
+  "releaseNotes": "Added Auto-Scan toggle in Settings (scans on app launch and every 30 minutes)"
 }

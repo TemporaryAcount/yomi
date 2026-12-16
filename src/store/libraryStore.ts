@@ -37,6 +37,7 @@ const PROGRESS_STORAGE_KEY = 'yomi_library_progress_v1';
 const SETTINGS_STORAGE_KEY = 'yomi_reader_settings_v1';
 const VAULT_STORAGE_KEY = 'yomi_vault_enabled_v1';
 const SELECTED_SOURCE_STORAGE_KEY = 'yomi_selected_source_v1';
+const AUTO_SCAN_STORAGE_KEY = 'yomi_auto_scan_enabled_v1';
 
 export const VAULT_PIN_CODE = '1234';
 
@@ -128,6 +129,7 @@ interface LibraryState {
 
   // Backend & Extensions
   suwayomiUrl: string;
+  autoScanEnabled: boolean;
   backendStatus: 'checking' | 'connected' | 'offline';
   backendLatencyMs?: number;
   backendVersion?: string;
@@ -181,6 +183,7 @@ interface LibraryState {
   disableVault: () => void;
 
   // Backend & Silent Repo Sync
+  toggleAutoScan: () => void;
   updateSuwayomiServerUrl: (url: string) => Promise<void>;
   resetSuwayomiServerUrl: () => Promise<void>;
   checkBackendAndAutoSync: () => Promise<void>;
@@ -217,6 +220,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   readerSession: null,
 
   suwayomiUrl: getSuwayomiUrl(),
+  autoScanEnabled: yomiStorage.getSync(AUTO_SCAN_STORAGE_KEY) !== 'false',
   backendStatus: 'checking',
   backendLatencyMs: undefined,
   backendVersion: undefined,
@@ -621,6 +625,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   disableVault: () => {
     set({ vaultEnabled: false, vaultUnlocked: false });
     void yomiStorage.set(VAULT_STORAGE_KEY, 'false');
+  },
+
+  toggleAutoScan: () => {
+    const next = !get().autoScanEnabled;
+    set({ autoScanEnabled: next });
+    void yomiStorage.set(AUTO_SCAN_STORAGE_KEY, String(next));
   },
 
   updateSuwayomiServerUrl: async (url) => {
