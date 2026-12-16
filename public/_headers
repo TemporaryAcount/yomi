@@ -1,0 +1,12 @@
+/version.json
+  Access-Control-Allow-Origin: *
+  Access-Control-Allow-Methods: GET, OPTIONS
+  Cache-Control: no-store, max-age=0
+
+/ota-bundle.zip
+  Access-Control-Allow-Origin: *
+  Access-Control-Allow-Methods: GET, OPTIONS
+  Cache-Control: no-store, max-age=0
+
+/*
+  Access-Control-Allow-Origin: *

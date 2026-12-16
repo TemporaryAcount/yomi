@@ -1,8 +1,13 @@
-export const APP_VERSION = '1.2.1';
+import { Capacitor } from '@capacitor/core';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
+
+export const APP_VERSION = '1.2.2';
 export const INSTALLED_APP_VERSION = APP_VERSION;
 
 export const VERSION_MANIFEST_URL =
   'https://yomi.rashidirogers.workers.dev/version.json';
+export const DEFAULT_OTA_BUNDLE_URL =
+  'https://yomi.rashidirogers.workers.dev/ota-bundle.zip';
 export const GITHUB_RELEASES_URL =
   'https://api.github.com/repos/TemporaryAcount/yomi/releases/latest';
 
@@ -12,8 +17,18 @@ export interface UpdateCheckResult {
   latestVersion: string;
   releaseNotes?: string;
   downloadUrl?: string;
+  bundleUrl?: string;
   checkedAt: number;
   message: string;
+}
+
+export async function notifyOtaAppReady(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await CapacitorUpdater.notifyAppReady();
+  } catch {
+    // Ignore when running outside native shell
+  }
 }
 
 function compareSemver(a: string, b: string): number {
@@ -31,10 +46,10 @@ function compareSemver(a: string, b: string): number {
 export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
   const checkedAt = Date.now();
 
-  // Tier 1: Local/CDN OTA manifest
+  // Tier 1: Cloudflare Workers Static Assets OTA manifest
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 2500);
+    const timer = window.setTimeout(() => controller.abort(), 4500);
     const otaRes = await fetch(`${VERSION_MANIFEST_URL}?t=${Date.now()}`, {
       cache: 'no-store',
       signal: controller.signal,
@@ -46,21 +61,25 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
       if (contentType.includes('application/json')) {
         const manifest = (await otaRes.json()) as {
           version?: string;
+          releaseNotes?: string;
           notes?: string;
+          bundleUrl?: string;
           url?: string;
         };
         if (manifest.version) {
-          const isNewer =
-            compareSemver(manifest.version, INSTALLED_APP_VERSION) > 0;
+          const cleanVersion = manifest.version.replace(/^v/i, '');
+          const isNewer = compareSemver(cleanVersion, INSTALLED_APP_VERSION) > 0;
+          const notes = manifest.releaseNotes ?? manifest.notes;
           return {
             status: isNewer ? 'update-available' : 'up-to-date',
             installedVersion: INSTALLED_APP_VERSION,
-            latestVersion: manifest.version.replace(/^v/i, ''),
-            releaseNotes: manifest.notes,
+            latestVersion: cleanVersion,
+            releaseNotes: notes,
             downloadUrl: manifest.url,
+            bundleUrl: manifest.bundleUrl || DEFAULT_OTA_BUNDLE_URL,
             checkedAt,
             message: isNewer
-              ? `Yomi v${manifest.version} is ready via OTA.`
+              ? `Yomi v${cleanVersion} is ready via OTA${notes ? `: ${notes}` : '.'}`
               : `You are running the latest build (v${INSTALLED_APP_VERSION}).`,
           };
         }
@@ -73,7 +92,7 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
   // Tier 2: GitHub Releases manifest
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 3500);
+    const timer = window.setTimeout(() => controller.abort(), 4500);
     const ghRes = await fetch(GITHUB_RELEASES_URL, {
       headers: { Accept: 'application/vnd.github+json' },
       signal: controller.signal,
@@ -86,7 +105,10 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
         body?: string;
         html_url?: string;
       };
-      const tag = (release.tag_name || INSTALLED_APP_VERSION).replace(/^v/i, '');
+      const tag = (release.tag_name || INSTALLED_APP_VERSION).replace(
+        /^v/i,
+        ''
+      );
       const isNewer = compareSemver(tag, INSTALLED_APP_VERSION) > 0;
       return {
         status: isNewer ? 'update-available' : 'up-to-date',
@@ -104,7 +126,6 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
     // Offline or unreachable
   }
 
-  // Graceful fallback when offline or private repo returns 404
   return {
     status: 'up-to-date',
     installedVersion: INSTALLED_APP_VERSION,
@@ -114,7 +135,22 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
   };
 }
 
-export async function applyUpdateAndReload(): Promise<void> {
+export async function applyUpdateAndReload(
+  update?: UpdateCheckResult | null
+): Promise<void> {
+  if (Capacitor.isNativePlatform() && update?.bundleUrl) {
+    try {
+      const bundle = await CapacitorUpdater.download({
+        url: `${update.bundleUrl}?t=${Date.now()}`,
+        version: update.latestVersion,
+      });
+      await CapacitorUpdater.set(bundle);
+      return;
+    } catch {
+      // Fall through to web reload if zip download fails
+    }
+  }
+
   try {
     if ('caches' in window) {
       const keys = await window.caches.keys();

@@ -1,6 +1,7 @@
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { useEffect } from 'react';
+import { notifyOtaAppReady } from './services/updater';
 import { BookDetailView } from './components/BookDetailView';
 import { BottomNav } from './components/BottomNav';
 import { ReaderView } from './components/ReaderView';
@@ -25,6 +26,7 @@ export function App() {
   const dismissSourceIssue = useAiStore((s) => s.dismissSourceIssue);
 
   useEffect(() => {
+    void notifyOtaAppReady();
     void hydrateTheme();
     void hydrateAiSettings();
     void checkBackendAndAutoSync();
