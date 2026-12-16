@@ -81,6 +81,7 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
   const [selectedRangeIndex, setSelectedRangeIndex] = useState(0);
   const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
   const [cachingChapterId, setCachingChapterId] = useState<string | null>(null);
+  const [synopsisExpanded, setSynopsisExpanded] = useState(false);
 
   // Universe Reading Order state (/universe-order)
   const universeRequestKey = `${manga.id}:${manga.title}:${manga.author}`;
@@ -403,12 +404,26 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
                 ))}
               </div>
 
-              <p
-                className="text-xs sm:text-sm leading-relaxed max-w-2xl"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {manga.synopsis}
-              </p>
+              <div className="max-w-2xl space-y-1">
+                <p
+                  className={`text-xs sm:text-sm leading-relaxed ${
+                    synopsisExpanded ? '' : 'line-clamp-4'
+                  }`}
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {manga.synopsis}
+                </p>
+                {manga.synopsis.length > 220 && (
+                  <button
+                    type="button"
+                    onClick={() => setSynopsisExpanded((v) => !v)}
+                    className="text-[11px] font-semibold"
+                    style={{ color: 'var(--accent-primary)' }}
+                  >
+                    {synopsisExpanded ? 'Show less' : 'Read more'}
+                  </button>
+                )}
+              </div>
 
               {/* Compact Reading Status Dropdown + Primary Read CTA */}
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1">

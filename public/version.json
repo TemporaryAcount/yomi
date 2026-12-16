@@ -1,6 +1,6 @@
 {
-  "version": "1.2.12",
-  "buildDate": "2026-12-16T02:36:00Z",
+  "version": "1.2.13",
+  "buildDate": "2026-12-16T02:44:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Surface detailed Capacitor plugin error objects during OTA download/apply"
+  "releaseNotes": "Clamp manga synopsis on Book Detail to 4 lines with optional Read more toggle"
 }
