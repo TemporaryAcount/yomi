@@ -1,6 +1,10 @@
-export const APP_VERSION = "1.2.0";
-export const VERSION_MANIFEST_URL = "https://yomi.rashidirogers.workers.dev/version.json";
-export const GITHUB_RELEASES_URL = "https://api.github.com/repos/TemporaryAcount/yomi/releases/latest";
+export const APP_VERSION = '1.2.1';
+export const INSTALLED_APP_VERSION = APP_VERSION;
+
+export const VERSION_MANIFEST_URL =
+  'https://yomi.rashidirogers.workers.dev/version.json';
+export const GITHUB_RELEASES_URL =
+  'https://api.github.com/repos/TemporaryAcount/yomi/releases/latest';
 
 export interface UpdateCheckResult {
   status: 'up-to-date' | 'update-available' | 'error';
@@ -31,7 +35,7 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 2500);
-    const otaRes = await fetch(OTA_MANIFEST_ENDPOINT, {
+    const otaRes = await fetch(`${VERSION_MANIFEST_URL}?t=${Date.now()}`, {
       cache: 'no-store',
       signal: controller.signal,
     });
@@ -70,7 +74,7 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
   try {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 3500);
-    const ghRes = await fetch(GITHUB_RELEASE_ENDPOINT, {
+    const ghRes = await fetch(GITHUB_RELEASES_URL, {
       headers: { Accept: 'application/vnd.github+json' },
       signal: controller.signal,
     });

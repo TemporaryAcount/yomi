@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowRight, Flame, RefreshCw } from 'lucide-react';
+import { ArrowRight, Flame, RefreshCw, Settings, WifiOff } from 'lucide-react';
 import { ContinueReadingShelf } from '../components/ContinueReadingShelf';
 import { MangaCard } from '../components/MangaCard';
 import { SourceDiagnosticBadge } from '../components/SourceDiagnosticBadge';
@@ -42,7 +42,7 @@ export const HomePage: React.FC = () => {
     return (allowNsfw ? catalog : catalog.filter((m) => !m.isNsfw))
       .slice()
       .sort((a, b) => (b.trendingScore ?? 0) - (a.trendingScore ?? 0))
-      .slice(0, 6);
+      .slice(0, 12);
   }, [catalog, vaultEnabled, vaultUnlocked]);
 
   const isConnected = backendStatus === 'connected';
@@ -151,16 +151,59 @@ export const HomePage: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
-          {trendingSample.map((manga) => (
-            <MangaCard
-              key={manga.id}
-              manga={manga}
-              progress={progressMap[manga.id]}
-              onSelect={(id) => openBookDetail(id)}
+        {trendingSample.length === 0 ? (
+          <div className="yomi-card rounded-2xl p-8 text-center space-y-3">
+            <WifiOff
+              className="w-8 h-8 mx-auto"
+              style={{ color: 'var(--text-muted)' }}
             />
-          ))}
-        </div>
+            <div className="space-y-1">
+              <p className="text-sm font-bold">
+                {isChecking
+                  ? 'Connecting to Suwayomi...'
+                  : isConnected
+                    ? 'No series loaded yet'
+                    : 'Suwayomi Server Offline'}
+              </p>
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                {isConnected
+                  ? 'Open Discover to browse installed sources or check Extension Sources in Settings.'
+                  : 'Ensure your Suwayomi server is reachable on your LAN, then retry or configure the URL in Settings.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void checkBackendAndAutoSync()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin' : ''}`} />
+                Retry Connection
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <Settings className="w-3.5 h-3.5" />
+                Extension Sources
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+            {trendingSample.map((manga) => (
+              <MangaCard
+                key={manga.id}
+                manga={manga}
+                progress={progressMap[manga.id]}
+                onSelect={(id) => openBookDetail(id)}
+              />
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

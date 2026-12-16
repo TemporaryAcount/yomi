@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { BookMarked, Compass, Lock, Search, X } from 'lucide-react';
+import { BookMarked, Compass, Lock, RefreshCw, Search, Settings, X } from 'lucide-react';
 import { MangaCard } from '../components/MangaCard';
 import { useLibraryStore } from '../store/libraryStore';
 import type { ReadingStatus } from '../types/manga';
@@ -13,6 +13,10 @@ export const LibraryPage: React.FC = () => {
   const vaultUnlocked = useLibraryStore((s) => s.vaultUnlocked);
   const openBookDetail = useLibraryStore((s) => s.openBookDetail);
   const setActiveTab = useLibraryStore((s) => s.setActiveTab);
+  const backendStatus = useLibraryStore((s) => s.backendStatus);
+  const checkBackendAndAutoSync = useLibraryStore(
+    (s) => s.checkBackendAndAutoSync
+  );
 
   const [statusFilter, setStatusFilter] = useState<LibraryFilter>('All');
   const [query, setQuery] = useState('');
@@ -155,21 +159,48 @@ export const LibraryPage: React.FC = () => {
             style={{ color: 'var(--accent-primary)' }}
           />
           <div className="space-y-1">
-            <p className="text-sm font-bold">Nothing in this shelf yet</p>
+            <p className="text-sm font-bold">
+              {backendStatus === 'offline'
+                ? 'Suwayomi Server Offline'
+                : 'Your Suwayomi Library is Empty'}
+            </p>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Add manga or manhwa from Discover to track chapters and resume
-              anywhere.
+              {backendStatus === 'offline'
+                ? 'Reconnect to Suwayomi to sync your saved library titles, or verify your server URL in Settings.'
+                : 'Browse Discover to open any series from your installed sources and add it to your library.'}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setActiveTab('discover')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white"
-            style={{ backgroundColor: 'var(--accent-primary)' }}
-          >
-            <Compass className="w-3.5 h-3.5" />
-            Explore Discover
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {backendStatus === 'offline' && (
+              <button
+                type="button"
+                onClick={() => void checkBackendAndAutoSync()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry Connection
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('discover')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              <Compass className="w-3.5 h-3.5" />
+              Explore Discover
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              Extension Sources
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">

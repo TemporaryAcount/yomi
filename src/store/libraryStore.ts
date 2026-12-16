@@ -2,20 +2,24 @@ import { create } from 'zustand';
 import { fetchEnrichedMetadata } from '../api/metadata';
 import {
   DEFAULT_SUWAYOMI_ORIGIN,
-  RECOMMENDED_STARTER_EXTENSIONS,
+  fetchMangaDetail,
   fetchMangaLibraryFromSuwayomi,
+  fetchSourceMangaList,
   fetchSuwayomiExtensions,
+  fetchSuwayomiSources,
   getSuwayomiUrl,
   hydrateSuwayomiUrl,
+  installExternalSuwayomiExtension,
   installSuwayomiExtension,
   pingSuwayomiBackend,
+  searchAllInstalledSources,
   setSuwayomiUrl,
   silentSyncExtensionRepos,
+  uninstallSuwayomiExtension,
+  updateChapterProgress,
+  updateMangaLibraryStatus,
+  updateSuwayomiExtension,
 } from '../api/suwayomi';
-import {
-  CURATED_CATALOG,
-  INITIAL_LIBRARY_PROGRESS,
-} from '../data/catalogData';
 import type {
   AppTab,
   ExtensionItem,
@@ -25,13 +29,14 @@ import type {
   ReaderLayoutMode,
   ReaderSettings,
   ReadingStatus,
+  SuwayomiSource,
 } from '../types/manga';
 import { yomiStorage } from '../utils/storage';
 
 const PROGRESS_STORAGE_KEY = 'yomi_library_progress_v1';
 const SETTINGS_STORAGE_KEY = 'yomi_reader_settings_v1';
 const VAULT_STORAGE_KEY = 'yomi_vault_enabled_v1';
-const EXTENSIONS_STORAGE_KEY = 'yomi_installed_extensions_v1';
+const SELECTED_SOURCE_STORAGE_KEY = 'yomi_selected_source_v1';
 
 export const VAULT_PIN_CODE = '1234';
 
@@ -48,11 +53,11 @@ const DEFAULT_READER_SETTINGS: ReaderSettings = {
 
 function loadInitialProgress(): Record<string, LibraryProgress> {
   const raw = yomiStorage.getSync(PROGRESS_STORAGE_KEY);
-  if (!raw) return INITIAL_LIBRARY_PROGRESS;
+  if (!raw) return {};
   try {
     return JSON.parse(raw) as Record<string, LibraryProgress>;
   } catch {
-    return INITIAL_LIBRARY_PROGRESS;
+    return {};
   }
 }
 
@@ -60,23 +65,12 @@ function loadInitialSettings(): ReaderSettings {
   const raw = yomiStorage.getSync(SETTINGS_STORAGE_KEY);
   if (!raw) return DEFAULT_READER_SETTINGS;
   try {
-    return { ...DEFAULT_READER_SETTINGS, ...(JSON.parse(raw) as Partial<ReaderSettings>) };
+    return {
+      ...DEFAULT_READER_SETTINGS,
+      ...(JSON.parse(raw) as Partial<ReaderSettings>),
+    };
   } catch {
     return DEFAULT_READER_SETTINGS;
-  }
-}
-
-function loadInitialExtensions(): ExtensionItem[] {
-  const raw = yomiStorage.getSync(EXTENSIONS_STORAGE_KEY);
-  if (!raw) return RECOMMENDED_STARTER_EXTENSIONS;
-  try {
-    const installedSet = new Set(JSON.parse(raw) as string[]);
-    return RECOMMENDED_STARTER_EXTENSIONS.map((ext) => ({
-      ...ext,
-      installed: ext.installed || installedSet.has(ext.pkgName),
-    }));
-  } catch {
-    return RECOMMENDED_STARTER_EXTENSIONS;
   }
 }
 
@@ -92,8 +86,38 @@ export interface SpotlightEntry {
   matchedTag?: string;
 }
 
+function mergeMangaEntry(existing: MangaEntry, incoming: MangaEntry): MangaEntry {
+  return {
+    ...existing,
+    ...incoming,
+    coverUrl: incoming.coverUrl || existing.coverUrl,
+    bannerUrl: incoming.bannerUrl || existing.bannerUrl,
+    author:
+      incoming.author && incoming.author !== 'Unknown Author'
+        ? incoming.author
+        : existing.author,
+    synopsis:
+      incoming.synopsis &&
+      incoming.synopsis !== 'No synopsis provided by source.'
+        ? incoming.synopsis
+        : existing.synopsis,
+    genres: incoming.genres.length > 0 ? incoming.genres : existing.genres,
+    totalChapters: incoming.totalChapters || existing.totalChapters,
+    rating: existing.rating > 0 ? existing.rating : incoming.rating,
+    ratingSource: existing.rating > 0 ? existing.ratingSource : incoming.ratingSource,
+  };
+}
+
+let chapterSyncTimer: number | null = null;
+
 interface LibraryState {
   catalog: MangaEntry[];
+  sources: SuwayomiSource[];
+  selectedSourceId: string | null;
+  discoverLoading: boolean;
+  discoverHasNextPage: boolean;
+  discoverError: string | null;
+
   progressMap: Record<string, LibraryProgress>;
   readerSettings: ReaderSettings;
   vaultEnabled: boolean;
@@ -120,7 +144,19 @@ interface LibraryState {
   openReader: (mangaId: string, chapterNumber?: number, page?: number) => void;
   closeReader: () => void;
 
-  // Library & Progress Actions
+  // Source & Discover Actions
+  setSelectedSourceId: (sourceId: string) => void;
+  loadDiscoverFeed: (params: {
+    sourceId?: string;
+    type: 'POPULAR' | 'LATEST' | 'SEARCH';
+    page?: number;
+    query?: string;
+    searchAllSources?: boolean;
+    append?: boolean;
+  }) => Promise<void>;
+
+  // Library, Metadata & Progress Actions
+  loadMangaDetail: (mangaId: string) => Promise<void>;
   setReadingStatus: (mangaId: string, status: ReadingStatus) => void;
   toggleInLibrary: (mangaId: string) => void;
   updateReadingProgress: (
@@ -150,6 +186,9 @@ interface LibraryState {
   checkBackendAndAutoSync: () => Promise<void>;
   refreshExtensions: () => Promise<void>;
   installStarterExtension: (pkgName: string) => Promise<void>;
+  updateInstalledExtension: (pkgName: string) => Promise<void>;
+  uninstallInstalledExtension: (pkgName: string) => Promise<void>;
+  installExternalExtensionFile: (file: File) => Promise<boolean>;
 
   // Derived Helpers
   getVisibleCatalog: () => MangaEntry[];
@@ -162,7 +201,13 @@ interface LibraryState {
 }
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
-  catalog: CURATED_CATALOG,
+  catalog: [],
+  sources: [],
+  selectedSourceId: yomiStorage.getSync(SELECTED_SOURCE_STORAGE_KEY),
+  discoverLoading: false,
+  discoverHasNextPage: false,
+  discoverError: null,
+
   progressMap: loadInitialProgress(),
   readerSettings: loadInitialSettings(),
   vaultEnabled: yomiStorage.getSync(VAULT_STORAGE_KEY) === 'true',
@@ -178,7 +223,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   backendError: undefined,
   repoSyncStatus: 'idle',
   lastSyncAt: undefined,
-  extensions: loadInitialExtensions(),
+  extensions: [],
   installingPkg: null,
 
   setActiveTab: (tab) => set({ activeTab: tab, selectedMangaId: null }),
@@ -207,36 +252,189 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   closeReader: () => set({ readerSession: null }),
 
+  setSelectedSourceId: (sourceId) => {
+    set({ selectedSourceId: sourceId });
+    void yomiStorage.set(SELECTED_SOURCE_STORAGE_KEY, sourceId);
+  },
+
+  loadDiscoverFeed: async ({
+    sourceId,
+    type,
+    page = 1,
+    query,
+    searchAllSources = false,
+    append = false,
+  }) => {
+    const { sources, selectedSourceId, vaultEnabled, vaultUnlocked } = get();
+    const allowNsfw = vaultEnabled && vaultUnlocked;
+    const visibleSources = allowNsfw
+      ? sources
+      : sources.filter((s) => !s.isNsfw);
+
+    set({ discoverLoading: true, discoverError: null });
+
+    if (searchAllSources && type === 'SEARCH' && query?.trim()) {
+      const searchTargets = visibleSources.filter((s) => s.id !== '0');
+      const res = await searchAllInstalledSources({
+        sources: searchTargets.length > 0 ? searchTargets : visibleSources,
+        query: query.trim(),
+        page,
+      });
+
+      set((state) => {
+        const byId = new Map(state.catalog.map((m) => [m.id, m]));
+        for (const item of res.mangas) {
+          const prev = byId.get(item.id);
+          byId.set(item.id, prev ? mergeMangaEntry(prev, item) : item);
+        }
+        return {
+          catalog: Array.from(byId.values()),
+          discoverLoading: false,
+          discoverHasNextPage: res.hasNextPage,
+        };
+      });
+      return;
+    }
+
+    const activeSourceId =
+      sourceId ?? selectedSourceId ?? visibleSources[0]?.id ?? null;
+
+    if (!activeSourceId) {
+      set({
+        discoverLoading: false,
+        discoverHasNextPage: false,
+        discoverError: 'No Suwayomi sources available yet.',
+      });
+      return;
+    }
+
+    const activeSource = sources.find((s) => s.id === activeSourceId);
+    const res = await fetchSourceMangaList({
+      sourceId: activeSourceId,
+      sourceName: activeSource?.displayName,
+      type,
+      page,
+      query,
+    });
+
+    set((state) => {
+      const incoming = res.mangas.map((m, idx) => ({
+        ...m,
+        trendingScore: Math.max(50, 99 - ((page - 1) * 20 + idx)),
+      }));
+
+      const byId = new Map(
+        (append ? state.catalog : state.catalog.filter((m) => m.inLibrary)).map(
+          (m) => [m.id, m]
+        )
+      );
+
+      for (const item of incoming) {
+        const prev = byId.get(item.id);
+        byId.set(item.id, prev ? mergeMangaEntry(prev, item) : item);
+      }
+
+      return {
+        catalog: Array.from(byId.values()),
+        discoverLoading: false,
+        discoverHasNextPage: res.hasNextPage,
+        discoverError: res.error ?? null,
+      };
+    });
+  },
+
+  loadMangaDetail: async (mangaId) => {
+    const existing = get().catalog.find((m) => m.id === mangaId);
+    const numericId =
+      existing?.suwayomiId ??
+      (mangaId.startsWith('suwayomi-')
+        ? Number(mangaId.replace('suwayomi-', ''))
+        : NaN);
+
+    if (!Number.isFinite(numericId) || numericId <= 0) return;
+
+    const { manga, chapters } = await fetchMangaDetail(numericId);
+    if (!manga) return;
+
+    const withChapters: MangaEntry = {
+      ...manga,
+      chapters,
+      totalChapters: chapters.length || manga.totalChapters,
+    };
+
+    set((state) => ({
+      catalog: state.catalog.some((m) => m.id === mangaId)
+        ? state.catalog.map((m) =>
+            m.id === mangaId ? mergeMangaEntry(m, withChapters) : m
+          )
+        : [withChapters, ...state.catalog],
+    }));
+
+    // Sync server-side library flag into progressMap if needed
+    if (withChapters.inLibrary && !get().progressMap[mangaId]?.inLibrary) {
+      const latestRead = chapters.find((c) => c.read || (c.lastPageRead ?? 0) > 0);
+      const nextProg: LibraryProgress = {
+        mangaId,
+        readingStatus: 'Reading',
+        currentChapterNumber: latestRead?.number ?? 1,
+        currentChapterId: latestRead?.id ?? chapters[chapters.length - 1]?.id ?? '',
+        currentPage: Math.max(1, latestRead?.lastPageRead ?? 1),
+        totalPages: Math.max(1, latestRead?.pageCount ?? 1),
+        lastReadAt: Date.now(),
+        inLibrary: true,
+      };
+      const nextMap = { ...get().progressMap, [mangaId]: nextProg };
+      set({ progressMap: nextMap });
+      void yomiStorage.set(PROGRESS_STORAGE_KEY, JSON.stringify(nextMap));
+    }
+  },
+
   setReadingStatus: (mangaId, status) => {
     const prev = get().progressMap;
     const existing = prev[mangaId];
     const manga = get().catalog.find((m) => m.id === mangaId);
+    const inLib = status !== 'None';
+
     const updated: LibraryProgress = existing
       ? {
           ...existing,
           readingStatus: status,
-          inLibrary: status !== 'None',
+          inLibrary: inLib,
           lastReadAt: Date.now(),
         }
       : {
           mangaId,
           readingStatus: status,
           currentChapterNumber: 1,
-          currentChapterId: `${mangaId}-ch-1`,
+          currentChapterId: '',
           currentPage: 1,
-          totalPages: manga?.format === 'Manga' ? 19 : 14,
+          totalPages: 1,
           lastReadAt: Date.now(),
-          inLibrary: status !== 'None',
+          inLibrary: inLib,
         };
 
     const nextMap = { ...prev, [mangaId]: updated };
-    set({ progressMap: nextMap });
+    set((state) => ({
+      progressMap: nextMap,
+      catalog: state.catalog.map((m) =>
+        m.id === mangaId ? { ...m, inLibrary: inLib } : m
+      ),
+    }));
     void yomiStorage.set(PROGRESS_STORAGE_KEY, JSON.stringify(nextMap));
+
+    if (manga?.suwayomiId) {
+      void updateMangaLibraryStatus(manga.suwayomiId, inLib);
+    }
   },
 
   toggleInLibrary: (mangaId) => {
+    const manga = get().catalog.find((m) => m.id === mangaId);
     const existing = get().progressMap[mangaId];
-    if (existing?.inLibrary) {
+    const currentlyInLibrary = Boolean(
+      manga?.inLibrary || (existing?.inLibrary && existing.readingStatus !== 'None')
+    );
+
+    if (currentlyInLibrary) {
       get().setReadingStatus(mangaId, 'None');
     } else {
       get().setReadingStatus(mangaId, 'Reading');
@@ -253,14 +451,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const prev = get().progressMap;
     const existing = prev[mangaId];
     const manga = get().catalog.find((m) => m.id === mangaId);
-    const isCompleted =
+    const isChapterCompleted = totalPages > 0 && page >= totalPages;
+    const isSeriesCompleted =
       manga &&
+      manga.totalChapters > 0 &&
       chapterNumber >= manga.totalChapters &&
-      page >= totalPages;
+      isChapterCompleted;
 
     const updated: LibraryProgress = {
       mangaId,
-      readingStatus: isCompleted
+      readingStatus: isSeriesCompleted
         ? 'Completed'
         : existing?.readingStatus && existing.readingStatus !== 'None'
           ? existing.readingStatus
@@ -270,12 +470,28 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       currentPage: page,
       totalPages,
       lastReadAt: Date.now(),
-      inLibrary: existing?.inLibrary ?? true,
+      inLibrary: existing?.inLibrary ?? Boolean(manga?.inLibrary),
     };
 
     const nextMap = { ...prev, [mangaId]: updated };
     set({ progressMap: nextMap });
     void yomiStorage.set(PROGRESS_STORAGE_KEY, JSON.stringify(nextMap));
+
+    // Sync chapter page progress back to Suwayomi server
+    if (chapterId.startsWith('ch-')) {
+      const numericChapterId = Number(chapterId.replace('ch-', ''));
+      if (Number.isFinite(numericChapterId) && numericChapterId > 0) {
+        if (chapterSyncTimer !== null) {
+          window.clearTimeout(chapterSyncTimer);
+        }
+        chapterSyncTimer = window.setTimeout(() => {
+          void updateChapterProgress(numericChapterId, {
+            lastPageRead: Math.max(0, page - 1),
+            isRead: isChapterCompleted,
+          });
+        }, 550);
+      }
+    }
   },
 
   enrichMangaMetadata: async (mangaId) => {
@@ -293,12 +509,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
               nativeTitle: enriched.nativeTitle || item.nativeTitle,
               rating: enriched.rating,
               ratingSource: enriched.ratingSource,
-              synopsis: enriched.synopsis || item.synopsis,
+              synopsis:
+                item.synopsis &&
+                item.synopsis !== 'No synopsis provided by source.'
+                  ? item.synopsis
+                  : enriched.synopsis || item.synopsis,
               genres:
-                enriched.genres && enriched.genres.length > 0
-                  ? enriched.genres
-                  : item.genres,
-              totalChapters: enriched.totalChapters || item.totalChapters,
+                item.genres.length > 0
+                  ? item.genres
+                  : enriched.genres ?? item.genres,
+              totalChapters: item.totalChapters || enriched.totalChapters || 0,
             }
           : item
       ),
@@ -366,7 +586,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   checkBackendAndAutoSync: async () => {
     const hydratedUrl = await hydrateSuwayomiUrl();
-    set({ suwayomiUrl: hydratedUrl, backendStatus: 'checking', backendError: undefined });
+    set({
+      suwayomiUrl: hydratedUrl,
+      backendStatus: 'checking',
+      backendError: undefined,
+    });
     const ping = await pingSuwayomiBackend();
 
     if (!ping.connected) {
@@ -375,7 +599,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         backendLatencyMs: undefined,
         backendVersion: undefined,
         backendError: ping.error || `Could not reach ${hydratedUrl}`,
-        repoSyncStatus: 'synced',
+        repoSyncStatus: 'offline',
         lastSyncAt: Date.now(),
       });
       return;
@@ -396,22 +620,83 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       lastSyncAt: Date.now(),
     });
 
-    // Pull Suwayomi library & extensions if connected
-    const [remoteMangas, extResult] = await Promise.all([
+    // Pull live Suwayomi library, sources, and extensions in parallel
+    const [remoteMangas, liveSources, extResult] = await Promise.all([
       fetchMangaLibraryFromSuwayomi(),
+      fetchSuwayomiSources(),
       fetchSuwayomiExtensions(false),
     ]);
 
-    if (remoteMangas && remoteMangas.length > 0) {
-      set((state) => {
-        const existingIds = new Set(state.catalog.map((m) => m.id));
-        const newOnes = remoteMangas.filter((m) => !existingIds.has(m.id));
-        return { catalog: [...newOnes, ...state.catalog] };
-      });
+    const currentSourceId = get().selectedSourceId;
+    const allowNsfw = get().vaultEnabled && get().vaultUnlocked;
+    const defaultSource =
+      liveSources.find(
+        (s) =>
+          s.id !== '0' &&
+          (allowNsfw || !s.isNsfw) &&
+          (s.lang === 'en' || s.lang === 'all')
+      ) ??
+      liveSources.find((s) => s.id !== '0' && (allowNsfw || !s.isNsfw)) ??
+      liveSources[0];
+
+    const resolvedSourceId =
+      currentSourceId && liveSources.some((s) => s.id === currentSourceId)
+        ? currentSourceId
+        : defaultSource?.id ?? null;
+
+    if (resolvedSourceId) {
+      void yomiStorage.set(SELECTED_SOURCE_STORAGE_KEY, resolvedSourceId);
     }
 
-    if (extResult.fromBackend && extResult.extensions.length > 0) {
-      set({ extensions: extResult.extensions });
+    set((state) => {
+      const byId = new Map(state.catalog.map((m) => [m.id, m]));
+      if (remoteMangas) {
+        for (const rm of remoteMangas) {
+          const prev = byId.get(rm.id);
+          byId.set(rm.id, prev ? mergeMangaEntry(prev, rm) : rm);
+        }
+      }
+
+      const nextProgMap = { ...state.progressMap };
+      if (remoteMangas) {
+        for (const rm of remoteMangas) {
+          if (!nextProgMap[rm.id]) {
+            nextProgMap[rm.id] = {
+              mangaId: rm.id,
+              readingStatus: 'Reading',
+              currentChapterNumber: 1,
+              currentChapterId: '',
+              currentPage: 1,
+              totalPages: 1,
+              lastReadAt: Date.now(),
+              inLibrary: true,
+            };
+          } else {
+            nextProgMap[rm.id] = {
+              ...nextProgMap[rm.id],
+              inLibrary: true,
+            };
+          }
+        }
+      }
+
+      return {
+        catalog: Array.from(byId.values()),
+        progressMap: nextProgMap,
+        sources: liveSources,
+        selectedSourceId: resolvedSourceId,
+        extensions: extResult.fromBackend ? extResult.extensions : state.extensions,
+      };
+    });
+
+    // Fetch live Popular feed from the active source so Home & Discover populate immediately
+    if (resolvedSourceId) {
+      await get().loadDiscoverFeed({
+        sourceId: resolvedSourceId,
+        type: 'POPULAR',
+        page: 1,
+        append: true,
+      });
     }
   },
 
@@ -420,23 +705,25 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const ping = await pingSuwayomiBackend();
     if (ping.connected) {
       await silentSyncExtensionRepos();
-      const res = await fetchSuwayomiExtensions(true);
+      const [res, liveSources] = await Promise.all([
+        fetchSuwayomiExtensions(true),
+        fetchSuwayomiSources(),
+      ]);
       set({
         backendStatus: 'connected',
         backendLatencyMs: ping.latencyMs,
         backendVersion: ping.serverVersion,
         backendError: undefined,
         extensions: res.extensions,
+        sources: liveSources,
         repoSyncStatus: 'synced',
         lastSyncAt: Date.now(),
       });
     } else {
-      // Keep local starter extension state cleanly synced
-      await new Promise((r) => setTimeout(r, 450));
       set({
         backendStatus: 'offline',
         backendError: ping.error,
-        repoSyncStatus: 'synced',
+        repoSyncStatus: 'offline',
         lastSyncAt: Date.now(),
       });
     }
@@ -444,22 +731,69 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   installStarterExtension: async (pkgName) => {
     set({ installingPkg: pkgName });
-    await installSuwayomiExtension(pkgName);
-    await new Promise((r) => setTimeout(r, 380));
+    const ok = await installSuwayomiExtension(pkgName);
+    if (ok) {
+      const [extRes, liveSources] = await Promise.all([
+        fetchSuwayomiExtensions(false),
+        fetchSuwayomiSources(),
+      ]);
+      set({
+        extensions: extRes.fromBackend ? extRes.extensions : get().extensions,
+        sources: liveSources.length > 0 ? liveSources : get().sources,
+        installingPkg: null,
+      });
+    } else {
+      set({ installingPkg: null });
+    }
+  },
 
-    set((state) => {
-      const next = state.extensions.map((ext) =>
-        ext.pkgName === pkgName ? { ...ext, installed: true } : ext
-      );
-      const installedNames = next
-        .filter((e) => e.installed)
-        .map((e) => e.pkgName);
-      void yomiStorage.set(
-        EXTENSIONS_STORAGE_KEY,
-        JSON.stringify(installedNames)
-      );
-      return { extensions: next, installingPkg: null };
-    });
+  updateInstalledExtension: async (pkgName) => {
+    set({ installingPkg: pkgName });
+    const ok = await updateSuwayomiExtension(pkgName);
+    if (ok) {
+      const extRes = await fetchSuwayomiExtensions(false);
+      set({
+        extensions: extRes.fromBackend ? extRes.extensions : get().extensions,
+        installingPkg: null,
+      });
+    } else {
+      set({ installingPkg: null });
+    }
+  },
+
+  uninstallInstalledExtension: async (pkgName) => {
+    set({ installingPkg: pkgName });
+    const ok = await uninstallSuwayomiExtension(pkgName);
+    if (ok) {
+      const [extRes, liveSources] = await Promise.all([
+        fetchSuwayomiExtensions(false),
+        fetchSuwayomiSources(),
+      ]);
+      set({
+        extensions: extRes.fromBackend ? extRes.extensions : get().extensions,
+        sources: liveSources,
+        installingPkg: null,
+      });
+    } else {
+      set({ installingPkg: null });
+    }
+  },
+
+  installExternalExtensionFile: async (file) => {
+    set({ installingPkg: file.name });
+    const ok = await installExternalSuwayomiExtension(file);
+    if (ok) {
+      const [extRes, liveSources] = await Promise.all([
+        fetchSuwayomiExtensions(false),
+        fetchSuwayomiSources(),
+      ]);
+      set({
+        extensions: extRes.fromBackend ? extRes.extensions : get().extensions,
+        sources: liveSources,
+      });
+    }
+    set({ installingPkg: null });
+    return ok;
   },
 
   getVisibleCatalog: () => {
@@ -495,6 +829,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   getSpotlightQueue: () => {
     const visible = get().getVisibleCatalog();
+    if (visible.length === 0) return [];
     const favoredTags = get().getFavoredTags();
     const favoredSet = new Set(favoredTags);
 
@@ -524,7 +859,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const { progressMap } = get();
 
     return Object.values(progressMap)
-      .filter((p) => p.inLibrary && p.readingStatus !== 'None' && visibleMap.has(p.mangaId))
+      .filter(
+        (p) =>
+          p.inLibrary &&
+          p.readingStatus !== 'None' &&
+          visibleMap.has(p.mangaId)
+      )
       .sort((a, b) => b.lastReadAt - a.lastReadAt)
       .map((progress) => ({
         manga: visibleMap.get(progress.mangaId)!,

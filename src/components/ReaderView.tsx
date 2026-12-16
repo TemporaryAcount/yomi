@@ -203,6 +203,42 @@ const ReaderCanvas: React.FC<{
     manga.updatedAt,
   ]);
 
+  const loadChapterPages = useCallback(async () => {
+    setLoadedChapterState({
+      chapterId: '',
+      pages: [],
+      cached: false,
+    });
+    const cached = await getCachedChapterLocally(currentChapter.id);
+    if (cached && cached.length > 0) {
+      setLoadedChapterState({
+        chapterId: currentChapter.id,
+        pages: cached,
+        cached: true,
+      });
+      setCurrentPage(Math.min(Math.max(session.page, 1), cached.length));
+      return;
+    }
+
+    const fetched = await fetchChapterPages(manga, currentChapter);
+    setLoadedChapterState({
+      chapterId: currentChapter.id,
+      pages: fetched,
+      cached: false,
+    });
+    setCurrentPage(
+      Math.min(Math.max(session.page, 1), Math.max(fetched.length, 1))
+    );
+
+    if (fetched.length > 0) {
+      void cacheChapterLocally(currentChapter.id, manga.id, fetched).then(() => {
+        setLoadedChapterState((prev) =>
+          prev.chapterId === currentChapter.id ? { ...prev, cached: true } : prev
+        );
+      });
+    }
+  }, [manga, currentChapter, session.page]);
+
   // Load pages from local cache first, else fetch & silently cache
   useEffect(() => {
     let cancelled = false;
@@ -233,17 +269,19 @@ const ReaderCanvas: React.FC<{
       );
 
       // Persist chapter pages quietly in IndexedDB / Capacitor Filesystem
-      void cacheChapterLocally(currentChapter.id, manga.id, fetched).then(
-        () => {
-          if (!cancelled) {
-            setLoadedChapterState((prev) =>
-              prev.chapterId === currentChapter.id
-                ? { ...prev, cached: true }
-                : prev
-            );
+      if (fetched.length > 0) {
+        void cacheChapterLocally(currentChapter.id, manga.id, fetched).then(
+          () => {
+            if (!cancelled) {
+              setLoadedChapterState((prev) =>
+                prev.chapterId === currentChapter.id
+                  ? { ...prev, cached: true }
+                  : prev
+              );
+            }
           }
-        }
-      );
+        );
+      }
     };
 
     void load();
@@ -729,6 +767,34 @@ const ReaderCanvas: React.FC<{
             <span className="text-xs font-medium tracking-wide">
               Loading Ch. {currentChapter.number}...
             </span>
+          </div>
+        ) : pages.length === 0 ? (
+          <div className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 text-center text-white">
+            <p className="text-sm font-bold">
+              Could not load chapter pages from {manga.sourceName}
+            </p>
+            <p className="text-xs text-white/60 max-w-sm">
+              Check your Suwayomi LAN connection or verify the source extension
+              in Settings.
+            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void loadChapterPages()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry
+              </button>
+              <button
+                type="button"
+                onClick={closeReader}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border border-white/20"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Back
+              </button>
+            </div>
           </div>
         ) : layoutMode === 'webtoon' ? (
           <div

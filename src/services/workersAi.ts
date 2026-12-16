@@ -263,10 +263,22 @@ async function callWorkerJson(
 }
 
 /**
- * Converts LAN image URLs (e.g. http://192.168.68.65:4567/...) or SVG data URIs
- * into compact JPEG base64 data URIs so the remote Cloudflare Worker can process
- * images that aren't publicly routable on the internet.
+ * Fetches a local/LAN image URL (e.g. http://192.168.68.65:4567/api/v1/manga/...)
+ * directly on the client and converts it to a base64 data URL so yomi-ai-worker
+ * never attempts to fetch a private 192.168.x.x IP remotely.
  */
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('Failed to read image blob'));
+    };
+    reader.onerror = () => reject(new Error('FileReader failed'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function prepareImageForWorker(imageSrc: string): Promise<string> {
   if (!imageSrc) return '';
   if (
@@ -275,6 +287,57 @@ async function prepareImageForWorker(imageSrc: string): Promise<string> {
     imageSrc.startsWith('data:image/webp;base64,')
   ) {
     return imageSrc;
+  }
+
+  // Prefer direct client-side fetch -> Blob -> base64 data URL (plus optional resize)
+  if (/^https?:\/\//i.test(imageSrc) && typeof fetch !== 'undefined') {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(imageSrc, { signal: controller.signal });
+      window.clearTimeout(timer);
+      if (res.ok) {
+        const blob = await res.blob();
+        const rawDataUrl = await blobToDataUrl(blob);
+        if (typeof document === 'undefined' || typeof Image === 'undefined') {
+          return rawDataUrl;
+        }
+        // Downscale oversized manga scans to <=1024px JPEG for fast Workers AI inference
+        const compressed = await new Promise<string>((resolve) => {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const maxEdge = 1024;
+              const scale = Math.min(
+                1,
+                maxEdge / Math.max(img.naturalWidth || 800, img.naturalHeight || 1200)
+              );
+              const w = Math.max(1, Math.round((img.naturalWidth || 800) * scale));
+              const h = Math.max(1, Math.round((img.naturalHeight || 1200) * scale));
+              const canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) {
+                resolve(rawDataUrl);
+                return;
+              }
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(0, 0, w, h);
+              ctx.drawImage(img, 0, 0, w, h);
+              resolve(canvas.toDataURL('image/jpeg', 0.82));
+            } catch {
+              resolve(rawDataUrl);
+            }
+          };
+          img.onerror = () => resolve(rawDataUrl);
+          img.src = rawDataUrl;
+        });
+        return compressed;
+      }
+    } catch {
+      // Fall through to <img> canvas fallback
+    }
   }
 
   if (typeof document === 'undefined' || typeof Image === 'undefined') {

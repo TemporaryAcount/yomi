@@ -12,12 +12,15 @@ import {
   Palette,
   RefreshCw,
   RotateCcw,
+  Search,
   Server,
   Shield,
   Sliders,
   Sparkles,
   Sun,
+  Trash2,
   Unlock,
+  Upload,
   Wrench,
 } from 'lucide-react';
 import { DEFAULT_SUWAYOMI_ORIGIN } from '../api/suwayomi';
@@ -163,6 +166,16 @@ export const SettingsPage: React.FC = () => {
   const installStarterExtension = useLibraryStore(
     (s) => s.installStarterExtension
   );
+  const updateInstalledExtension = useLibraryStore(
+    (s) => s.updateInstalledExtension
+  );
+  const uninstallInstalledExtension = useLibraryStore(
+    (s) => s.uninstallInstalledExtension
+  );
+  const installExternalExtensionFile = useLibraryStore(
+    (s) => s.installExternalExtensionFile
+  );
+  const [extSearch, setExtSearch] = useState('');
 
   // Workers AI Store state
   const workersAiUrl = useAiStore((s) => s.workersAiUrl);
@@ -199,12 +212,24 @@ export const SettingsPage: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
 
-  const visibleStarterExtensions = useMemo(() => {
+  const visibleExtensions = useMemo(() => {
     const allowNsfw = vaultEnabled && vaultUnlocked;
+    const q = extSearch.trim().toLowerCase();
     return extensions
-      .filter((ext) => allowNsfw || !ext.isNsfw)
-      .slice(0, 6);
-  }, [extensions, vaultEnabled, vaultUnlocked]);
+      .filter((ext) => {
+        if (!allowNsfw && ext.isNsfw) return false;
+        if (ext.isObsolete && !ext.installed) return false;
+        if (q) {
+          return (
+            ext.name.toLowerCase().includes(q) ||
+            ext.lang.toLowerCase().includes(q) ||
+            ext.pkgName.toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .slice(0, q ? 40 : 18);
+  }, [extensions, vaultEnabled, vaultUnlocked, extSearch]);
 
   const handleSaveAndTestSuwayomi = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1033,68 +1058,167 @@ export const SettingsPage: React.FC = () => {
 
         <SourceDiagnosticBadge onRetry={() => void refreshExtensions()} />
 
-        {/* Recommended Starter Extensions (One-tap installer list) */}
-        <div className="space-y-2 pt-1">
-          <div
-            className="text-[11px] font-bold uppercase tracking-wider"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            Recommended Starter Extensions
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {visibleStarterExtensions.map((ext) => {
-              const isInstalling = installingPkg === ext.pkgName;
-              return (
-                <div
-                  key={ext.pkgName}
-                  className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border"
-                  style={{
-                    backgroundColor: 'var(--bg-primary)',
-                    borderColor: 'var(--border-subtle)',
+        {/* Live Suwayomi Extensions Search & External APK Install */}
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div
+              className="text-[11px] font-bold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Available &amp; Installed Extensions ({extensions.length})
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border flex-1 sm:w-52"
+                style={{
+                  backgroundColor: 'var(--bg-primary)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <Search
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                />
+                <input
+                  type="text"
+                  value={extSearch}
+                  onChange={(e) => setExtSearch(e.target.value)}
+                  placeholder="Filter extensions (MangaDex, EN)..."
+                  className="w-full bg-transparent text-xs focus:outline-none"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+              </div>
+
+              <label
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer shrink-0 hover:opacity-85"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>APK</span>
+                <input
+                  type="file"
+                  accept=".apk"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void installExternalExtensionFile(file);
+                    e.target.value = '';
                   }}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {ext.iconUrl && (
-                      <img
-                        src={ext.iconUrl}
-                        alt=""
-                        className="w-7 h-7 rounded-lg object-contain shrink-0"
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">
-                        {ext.name}
-                      </div>
-                      <div
-                        className="text-[10px] truncate"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        {ext.lang.toUpperCase()} • v{ext.versionName}
-                        {ext.formatFocus ? ` • ${ext.formatFocus}` : ''}
+                />
+              </label>
+            </div>
+          </div>
+
+          {visibleExtensions.length === 0 ? (
+            <div
+              className="rounded-xl p-5 border text-center space-y-2"
+              style={{
+                backgroundColor: 'var(--bg-primary)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <p className="text-xs font-semibold">
+                {suwayomiConnected
+                  ? 'No extensions match your filter'
+                  : 'Connect to Suwayomi Server to load live extensions'}
+              </p>
+              <button
+                type="button"
+                onClick={() => void refreshExtensions()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold text-white"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                <RefreshCw className="w-3 h-3" />
+                Retry Sync
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {visibleExtensions.map((ext) => {
+                const isBusy = installingPkg === ext.pkgName;
+                return (
+                  <div
+                    key={ext.pkgName}
+                    className="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border"
+                    style={{
+                      backgroundColor: 'var(--bg-primary)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {ext.iconUrl && (
+                        <img
+                          src={ext.iconUrl}
+                          alt=""
+                          className="w-7 h-7 rounded-lg object-contain shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate">
+                          {ext.name}
+                        </div>
+                        <div
+                          className="text-[10px] truncate"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {ext.lang.toUpperCase()} • v{ext.versionName}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {ext.installed ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 shrink-0">
-                      <CheckCircle2 className="w-3 h-3" />
-                      Installed
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={isInstalling}
-                      onClick={() => void installStarterExtension(ext.pkgName)}
-                      className="px-3 py-1 rounded-lg text-[11px] font-bold text-white shrink-0 transition active:scale-95 disabled:opacity-50"
-                      style={{ backgroundColor: 'var(--accent-primary)' }}
-                    >
-                      {isInstalling ? 'Installing...' : 'Install'}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {ext.hasUpdate && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void updateInstalledExtension(ext.pkgName)
+                          }
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500 text-black disabled:opacity-50"
+                        >
+                          {isBusy ? '...' : 'Update'}
+                        </button>
+                      )}
+
+                      {ext.installed ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Installed
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            aria-label={`Uninstall ${ext.name}`}
+                            onClick={() =>
+                              void uninstallInstalledExtension(ext.pkgName)
+                            }
+                            className="p-1.5 rounded-lg border hover:text-rose-400 disabled:opacity-50"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void installStarterExtension(ext.pkgName)
+                          }
+                          className="px-3 py-1 rounded-lg text-[11px] font-bold text-white transition active:scale-95 disabled:opacity-50"
+                          style={{ backgroundColor: 'var(--accent-primary)' }}
+                        >
+                          {isBusy ? 'Installing...' : 'Install'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
 

@@ -35,19 +35,12 @@ import { SourceDiagnosticBadge } from './SourceDiagnosticBadge';
 
 const RANGE_CHUNK_SIZE = 50;
 
-const SERIES_GLOSSARY_CHIPS: Record<string, string[]> = {
-  'solo-leveling': ['Sung Jinwoo', 'Igris', 'Shadow Monarch', 'Hunters Guild'],
-  'sakamoto-days': ['Taro Sakamoto', 'Shin Asakura', 'The Order', 'JAA'],
-  'omniscient-reader': ['Kim Dokja', 'Yoo Joonghyuk', 'Star Stream', 'Dokkaebi'],
-  kagurabachi: ['Chihiro Rokuhira', 'Enten', 'Hishaku', 'Kunishige'],
-  'frieren-beyond': ['Frieren', 'Fern', 'Himmel', 'Aureole'],
-  vagabond: ['Miyamoto Musashi', 'Sasaki Kojiro', 'Yoshioka School'],
-  'nano-machine': ['Cheon Yeo-Woon', 'Nano', 'Demonic Cult', 'Heavenly Demon'],
-  dandadan: ['Momo Ayase', 'Okarun', 'Turbo Granny'],
-  eleceed: ['Jiwoo Seo', 'Kayden', 'Awakened Ones'],
-  'tales-of-demons': ['Zhuo Yifan', 'Luo Clan', 'Nine Serenities'],
-  berserk: ['Guts', 'Band of the Hawk', 'Dragonslayer'],
-};
+const GENERIC_LORE_CHIPS = [
+  'Protagonist',
+  'Main Antagonist',
+  'Primary Faction',
+  'Power System',
+];
 
 export const BookDetailView: React.FC = () => {
   const selectedMangaId = useLibraryStore((s) => s.selectedMangaId);
@@ -72,6 +65,7 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
   const setReadingStatus = useLibraryStore((s) => s.setReadingStatus);
   const toggleInLibrary = useLibraryStore((s) => s.toggleInLibrary);
   const enrichMangaMetadata = useLibraryStore((s) => s.enrichMangaMetadata);
+  const loadMangaDetail = useLibraryStore((s) => s.loadMangaDetail);
 
   const aiFeatures = useAiStore((s) => s.features);
 
@@ -104,16 +98,18 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
     useState<SpoilerSafeGlossaryResult | null>(null);
 
   const reloadChapters = useCallback(() => {
+    void loadMangaDetail(manga.id);
     Promise.all([fetchChaptersForManga(manga), listCachedChapterIds()]).then(
       ([loadedChapters, cached]) => {
         setChaptersState({ mangaId: manga.id, items: loadedChapters });
         setCachedIds(cached);
       }
     );
-  }, [manga]);
+  }, [manga, loadMangaDetail]);
 
   useEffect(() => {
     let cancelled = false;
+    void loadMangaDetail(manga.id);
     void enrichMangaMetadata(manga.id);
 
     Promise.all([fetchChaptersForManga(manga), listCachedChapterIds()]).then(
@@ -127,7 +123,7 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
     return () => {
       cancelled = true;
     };
-  }, [manga, enrichMangaMetadata]);
+  }, [manga, loadMangaDetail, enrichMangaMetadata]);
 
   // Load Franchise / Universe Reading Order (/universe-order)
   const fetchUniverseGuide = useCallback(async () => {
@@ -179,17 +175,20 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
   };
 
   const suggestedGlossaryChips = useMemo(() => {
-    return (
-      SERIES_GLOSSARY_CHIPS[manga.id] ?? [
-        manga.author !== 'Unknown Author' ? 'Main Protagonist' : 'Lead Character',
-        'Primary Faction',
-        'Power System',
-      ]
+    const genreTags = manga.genres.slice(0, 2);
+    return Array.from(new Set([...genreTags, ...GENERIC_LORE_CHIPS])).slice(
+      0,
+      4
     );
-  }, [manga.id, manga.author]);
+  }, [manga.genres]);
 
-  const loadingChapters = chaptersState.mangaId !== manga.id;
-  const chapters = chaptersState.items;
+  const chapters =
+    manga.chapters && manga.chapters.length > 0
+      ? manga.chapters
+      : chaptersState.items;
+  const loadingChapters =
+    chaptersState.mangaId !== manga.id &&
+    (!manga.chapters || manga.chapters.length === 0);
 
   const sortedChapters = useMemo(() => {
     const copy = chapters.slice();
@@ -349,22 +348,24 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
                   >
                     {manga.status}
                   </span>
-                  <span
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
-                    style={{
-                      backgroundColor: 'var(--bg-card)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
-                  >
-                    <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                    {manga.rating.toFixed(1)} / 10
+                  {manga.rating > 0 && (
                     <span
-                      className="text-[10px] font-medium ml-0.5"
-                      style={{ color: 'var(--text-muted)' }}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                      style={{
+                        backgroundColor: 'var(--bg-card)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
                     >
-                      ({manga.ratingSource || 'AniList'})
+                      <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                      {manga.rating.toFixed(1)} / 10
+                      <span
+                        className="text-[10px] font-medium ml-0.5"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        ({manga.ratingSource || 'AniList'})
+                      </span>
                     </span>
-                  </span>
+                  )}
                 </div>
 
                 <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
@@ -903,6 +904,22 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
                 className="yomi-card h-14 rounded-xl animate-pulse"
               />
             ))}
+          </div>
+        ) : displayedChapters.length === 0 ? (
+          <div className="yomi-card rounded-2xl p-8 text-center space-y-3">
+            <p className="text-sm font-bold">No chapters returned by source</p>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              Tap Retry to re-fetch live chapters from {manga.sourceName}.
+            </p>
+            <button
+              type="button"
+              onClick={reloadChapters}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry Chapter Fetch
+            </button>
           </div>
         ) : (
           <div className="space-y-2">

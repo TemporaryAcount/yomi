@@ -16,13 +16,19 @@ export const MangaCard: React.FC<MangaCardProps> = React.memo(
         onClick={() => onSelect(manga.id)}
         className="yomi-card group rounded-2xl overflow-hidden text-left flex flex-col hover:-translate-y-0.5"
       >
-        <div className="relative aspect-[3/4] w-full overflow-hidden">
-          <img
-            src={manga.coverUrl}
-            alt={manga.title}
-            loading="lazy"
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-          />
+        <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-900">
+          {manga.coverUrl ? (
+            <img
+              src={manga.coverUrl}
+              alt={manga.title}
+              loading="lazy"
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center p-3 text-center text-xs font-bold text-white/60">
+              {manga.title}
+            </div>
+          )}
           <div
             className="absolute inset-0"
             style={{
@@ -43,14 +49,16 @@ export const MangaCard: React.FC<MangaCardProps> = React.memo(
             )}
           </div>
 
-          <span className="absolute top-2 right-2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-black/65 text-amber-300 backdrop-blur-sm">
-            <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-            {manga.rating.toFixed(1)}
-          </span>
+          {manga.rating > 0 && (
+            <span className="absolute top-2 right-2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-black/65 text-amber-300 backdrop-blur-sm">
+              <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+              {manga.rating.toFixed(1)}
+            </span>
+          )}
 
           <div className="absolute bottom-2 inset-x-2 flex items-center justify-between text-[10px] font-semibold text-white/90">
             <span>{manga.status}</span>
-            <span>{manga.totalChapters} Ch</span>
+            {manga.totalChapters > 0 && <span>{manga.totalChapters} Ch</span>}
           </div>
         </div>
 

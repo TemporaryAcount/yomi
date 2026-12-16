@@ -3,13 +3,17 @@ import {
   Check,
   Clock,
   Flame,
+  Globe,
   Loader2,
+  RefreshCw,
   Search,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Tags,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { MangaCard } from '../components/MangaCard';
@@ -36,11 +40,20 @@ const VIBE_PROMPT_PRESETS = [
 
 export const DiscoverPage: React.FC = () => {
   const catalog = useLibraryStore((s) => s.catalog);
+  const sources = useLibraryStore((s) => s.sources);
+  const selectedSourceId = useLibraryStore((s) => s.selectedSourceId);
+  const discoverLoading = useLibraryStore((s) => s.discoverLoading);
+  const discoverHasNextPage = useLibraryStore((s) => s.discoverHasNextPage);
+  const discoverError = useLibraryStore((s) => s.discoverError);
+  const backendStatus = useLibraryStore((s) => s.backendStatus);
   const progressMap = useLibraryStore((s) => s.progressMap);
   const vaultEnabled = useLibraryStore((s) => s.vaultEnabled);
   const vaultUnlocked = useLibraryStore((s) => s.vaultUnlocked);
   const openReader = useLibraryStore((s) => s.openReader);
   const openBookDetail = useLibraryStore((s) => s.openBookDetail);
+  const setActiveTab = useLibraryStore((s) => s.setActiveTab);
+  const setSelectedSourceId = useLibraryStore((s) => s.setSelectedSourceId);
+  const loadDiscoverFeed = useLibraryStore((s) => s.loadDiscoverFeed);
   const checkBackendAndAutoSync = useLibraryStore(
     (s) => s.checkBackendAndAutoSync
   );
@@ -53,6 +66,8 @@ export const DiscoverPage: React.FC = () => {
   const [activeFeedTab, setActiveFeedTab] = useState<CatalogTab>('popular');
   const [searchMode, setSearchMode] = useState<'standard' | 'vibe'>('standard');
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchAllSources, setSearchAllSources] = useState(false);
+  const [currentPageNum, setCurrentPageNum] = useState(1);
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
   // Vibe Search state (/vibe-search)
@@ -84,10 +99,83 @@ export const DiscoverPage: React.FC = () => {
   );
   const [selectedSource, setSelectedSource] = useState<string>('All');
 
+  const visibleSources = useMemo(() => {
+    const allowNsfw = vaultEnabled && vaultUnlocked;
+    return allowNsfw ? sources : sources.filter((s) => !s.isNsfw);
+  }, [sources, vaultEnabled, vaultUnlocked]);
+
+  const activeSource = useMemo(
+    () =>
+      visibleSources.find((s) => s.id === selectedSourceId) ??
+      visibleSources[0] ??
+      null,
+    [visibleSources, selectedSourceId]
+  );
+
   const visibleCatalog = useMemo(() => {
     const allowNsfw = vaultEnabled && vaultUnlocked;
     return allowNsfw ? catalog : catalog.filter((m) => !m.isNsfw);
   }, [catalog, vaultEnabled, vaultUnlocked]);
+
+  const handleSelectSource = (srcId: string) => {
+    setSelectedSourceId(srcId);
+    setCurrentPageNum(1);
+    setSearchQuery('');
+    void loadDiscoverFeed({
+      sourceId: srcId,
+      type: activeFeedTab === 'popular' ? 'POPULAR' : 'LATEST',
+      page: 1,
+    });
+  };
+
+  const handleSwitchFeedTab = (tab: CatalogTab) => {
+    setActiveFeedTab(tab);
+    setCurrentPageNum(1);
+    void loadDiscoverFeed({
+      sourceId: activeSource?.id,
+      type: tab === 'popular' ? 'POPULAR' : 'LATEST',
+      page: 1,
+    });
+  };
+
+  const handleLiveSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    setCurrentPageNum(1);
+    if (!q) {
+      void loadDiscoverFeed({
+        sourceId: activeSource?.id,
+        type: activeFeedTab === 'popular' ? 'POPULAR' : 'LATEST',
+        page: 1,
+      });
+      return;
+    }
+    void loadDiscoverFeed({
+      sourceId: activeSource?.id,
+      type: 'SEARCH',
+      page: 1,
+      query: q,
+      searchAllSources,
+    });
+  };
+
+  const handleLoadMore = () => {
+    const nextPage = currentPageNum + 1;
+    setCurrentPageNum(nextPage);
+    const q = searchQuery.trim();
+    void loadDiscoverFeed({
+      sourceId: activeSource?.id,
+      type: q
+        ? 'SEARCH'
+        : activeFeedTab === 'popular'
+          ? 'POPULAR'
+          : 'LATEST',
+      page: nextPage,
+      query: q || undefined,
+      searchAllSources: Boolean(q && searchAllSources),
+      append: true,
+    });
+  };
 
   const discoverSpotlightEntries = useMemo(() => {
     const unreadOrTrending = visibleCatalog
@@ -304,10 +392,81 @@ export const DiscoverPage: React.FC = () => {
 
       {/* Friendly Source Diagnostics Banner if any source request failed */}
       <SourceDiagnosticBadge
-        sourceName={selectedSource !== 'All' ? selectedSource : undefined}
-        onRetry={() => void checkBackendAndAutoSync()}
+        sourceName={activeSource?.displayName}
+        onRetry={() =>
+          void loadDiscoverFeed({
+            sourceId: activeSource?.id,
+            type: activeFeedTab === 'popular' ? 'POPULAR' : 'LATEST',
+            page: 1,
+          })
+        }
         compact
       />
+
+      {/* Live Suwayomi Source Selector */}
+      {visibleSources.length > 0 && (
+        <div className="yomi-card rounded-2xl p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-bold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Active Suwayomi Source ({visibleSources.length} available)
+            </span>
+            <button
+              type="button"
+              onClick={() => setSearchAllSources((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition"
+              style={{
+                backgroundColor: searchAllSources
+                  ? 'var(--accent-soft)'
+                  : 'transparent',
+                borderColor: searchAllSources
+                  ? 'var(--accent-primary)'
+                  : 'var(--border-subtle)',
+                color: searchAllSources
+                  ? 'var(--accent-primary)'
+                  : 'var(--text-secondary)',
+              }}
+            >
+              <Globe className="w-3 h-3" />
+              {searchAllSources ? 'All Installed Sources: ON' : 'Search All Sources'}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+            {visibleSources.slice(0, 18).map((src) => {
+              const isSelected = activeSource?.id === src.id;
+              return (
+                <button
+                  key={src.id}
+                  type="button"
+                  onClick={() => handleSelectSource(src.id)}
+                  className="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold border transition"
+                  style={{
+                    backgroundColor: isSelected
+                      ? 'var(--accent-primary)'
+                      : 'var(--bg-primary)',
+                    borderColor: isSelected
+                      ? 'var(--accent-primary)'
+                      : 'var(--border-subtle)',
+                    color: isSelected ? '#FFFFFF' : 'var(--text-secondary)',
+                  }}
+                >
+                  {src.iconUrl && (
+                    <img
+                      src={src.iconUrl}
+                      alt=""
+                      className="w-4 h-4 rounded object-contain"
+                    />
+                  )}
+                  <span>{src.displayName}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* AI Metadata / Tag / 18+ Classification Helper (/classify) */}
       {classifierOpen && aiFeatures.classification && (
@@ -601,7 +760,7 @@ export const DiscoverPage: React.FC = () => {
             >
               <button
                 type="button"
-                onClick={() => setActiveFeedTab('popular')}
+                onClick={() => handleSwitchFeedTab('popular')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition"
                 style={{
                   backgroundColor:
@@ -619,7 +778,7 @@ export const DiscoverPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveFeedTab('latest')}
+                onClick={() => handleSwitchFeedTab('latest')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold transition"
                 style={{
                   backgroundColor:
@@ -687,38 +846,66 @@ export const DiscoverPage: React.FC = () => {
           {/* Search + Filter Drawer Trigger */}
           <div className="flex items-center gap-2 flex-1 sm:max-w-md">
             {!effectiveVibeMode ? (
-              <div
-                className="flex items-center gap-2 flex-1 px-3 py-2 rounded-xl border"
-                style={{
-                  backgroundColor: 'var(--bg-card)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+              <form
+                onSubmit={handleLiveSearchSubmit}
+                className="flex items-center gap-1.5 flex-1"
               >
-                <Search
-                  className="w-4 h-4 shrink-0"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search titles, authors, genres..."
-                  className="w-full bg-transparent text-xs sm:text-sm focus:outline-none"
-                  style={{ color: 'var(--text-primary)' }}
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => setSearchQuery('')}
-                  >
-                    <X
-                      className="w-3.5 h-3.5"
-                      style={{ color: 'var(--text-muted)' }}
-                    />
-                  </button>
-                )}
-              </div>
+                <div
+                  className="flex items-center gap-2 flex-1 px-3 py-2 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <Search
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={
+                      searchAllSources
+                        ? 'Search across all installed sources...'
+                        : `Search ${activeSource?.name ?? 'Suwayomi'}...`
+                    }
+                    className="w-full bg-transparent text-xs sm:text-sm focus:outline-none"
+                    style={{ color: 'var(--text-primary)' }}
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      aria-label="Clear search"
+                      onClick={() => {
+                        setSearchQuery('');
+                        void loadDiscoverFeed({
+                          sourceId: activeSource?.id,
+                          type: activeFeedTab === 'popular' ? 'POPULAR' : 'LATEST',
+                          page: 1,
+                        });
+                      }}
+                    >
+                      <X
+                        className="w-3.5 h-3.5"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="submit"
+                  disabled={discoverLoading}
+                  className="px-3 py-2 rounded-xl text-xs font-bold text-white shrink-0 disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--accent-primary)' }}
+                >
+                  {discoverLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    'Go'
+                  )}
+                </button>
+              </form>
             ) : (
               <form
                 onSubmit={(e) => {
@@ -1063,34 +1250,86 @@ export const DiscoverPage: React.FC = () => {
             ))}
           </div>
         )
-      ) : filteredCatalog.length === 0 ? (
-        <div className="yomi-card rounded-2xl p-10 text-center space-y-2">
-          <p className="text-sm font-semibold">No titles match your filters</p>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Try clearing your search query or adjusting format and genre filters.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setSearchQuery('');
-              resetFilters();
-            }}
-            className="mt-2 px-4 py-2 rounded-xl text-xs font-bold text-white"
-            style={{ backgroundColor: 'var(--accent-primary)' }}
-          >
-            Reset Filters
-          </button>
-        </div>
-      ) : (
+      ) : discoverLoading && filteredCatalog.length === 0 ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-          {filteredCatalog.map((manga) => (
-            <MangaCard
-              key={manga.id}
-              manga={manga}
-              progress={progressMap[manga.id]}
-              onSelect={(id) => openBookDetail(id)}
+          {Array.from({ length: 10 }).map((_, i) => (
+            <div
+              key={i}
+              className="yomi-card aspect-[3/4] rounded-2xl animate-pulse"
             />
           ))}
+        </div>
+      ) : filteredCatalog.length === 0 ? (
+        <div className="yomi-card rounded-2xl p-10 text-center space-y-3">
+          <WifiOff
+            className="w-8 h-8 mx-auto"
+            style={{ color: 'var(--text-muted)' }}
+          />
+          <p className="text-sm font-semibold">
+            {backendStatus === 'offline'
+              ? 'Suwayomi Server Offline'
+              : discoverError || 'No titles returned by source'}
+          </p>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {backendStatus === 'offline'
+              ? 'Check your LAN connection to Suwayomi, or manage Extension Sources in Settings.'
+              : 'Try switching sources, adjusting filters, or searching a keyword.'}
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery('');
+                resetFilters();
+                void checkBackendAndAutoSync();
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              Extension Sources
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
+            {filteredCatalog.map((manga) => (
+              <MangaCard
+                key={manga.id}
+                manga={manga}
+                progress={progressMap[manga.id]}
+                onSelect={(id) => openBookDetail(id)}
+              />
+            ))}
+          </div>
+
+          {discoverHasNextPage && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={discoverLoading}
+                onClick={handleLoadMore}
+                className="yomi-card inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold disabled:opacity-50"
+              >
+                {discoverLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                {discoverLoading ? 'Loading more...' : 'Load More Series'}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

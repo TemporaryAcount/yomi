@@ -38,10 +38,24 @@ export interface MangaEntry {
   rating: number; // Out of 10
   ratingSource?: 'AniList' | 'MAL' | 'Local';
   totalChapters: number;
+  unreadCount?: number;
+  inLibrary?: boolean;
+  realUrl?: string;
   isNsfw?: boolean;
   trendingScore?: number;
   updatedAt: string;
   chapters?: ChapterItem[];
+}
+
+export interface SuwayomiSource {
+  id: string;
+  name: string;
+  displayName: string;
+  lang: string;
+  iconUrl: string;
+  isNsfw: boolean;
+  contentWarning?: 'SAFE' | 'MIXED' | 'NSFW';
+  supportsLatest: boolean;
 }
 
 export interface LibraryProgress {
@@ -74,6 +88,7 @@ export interface ExtensionItem {
   iconUrl?: string;
   installed: boolean;
   hasUpdate?: boolean;
+  isObsolete?: boolean;
   isNsfw?: boolean;
   recommended?: boolean;
   formatFocus?: string;
