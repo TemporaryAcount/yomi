@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
-export const APP_VERSION = '1.2.4';
+export const APP_VERSION = '1.2.5';
 export const INSTALLED_APP_VERSION = APP_VERSION;
 
 export const VERSION_MANIFEST_URL =
@@ -137,17 +137,19 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
 
 export async function applyUpdateAndReload(
   update?: UpdateCheckResult | null
-): Promise<void> {
+): Promise<string | null> {
   if (Capacitor.isNativePlatform() && update?.bundleUrl) {
     try {
       const bundle = await CapacitorUpdater.download({
-        url: `${update.bundleUrl}?t=${Date.now()}`,
+        url: update.bundleUrl,
         version: update.latestVersion,
       });
       await CapacitorUpdater.set(bundle);
-      return;
-    } catch {
-      // Fall through to web reload if zip download fails
+      return null;
+    } catch (err) {
+      return err instanceof Error
+        ? `OTA download/apply failed: ${err.message}`
+        : 'OTA download/apply failed.';
     }
   }
 
@@ -164,4 +166,5 @@ export async function applyUpdateAndReload(
     // Ignore cache clear failures
   }
   window.location.reload();
+  return null;
 }

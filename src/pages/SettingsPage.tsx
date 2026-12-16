@@ -967,7 +967,16 @@ export const SettingsPage: React.FC = () => {
           {updateInfo?.status === 'update-available' ? (
             <button
               type="button"
-              onClick={() => void applyUpdateAndReload(updateInfo)}
+              onClick={async () => {
+                const errMsg = await applyUpdateAndReload(updateInfo);
+                if (errMsg) {
+                  setUpdateInfo({
+                    ...updateInfo,
+                    status: 'error',
+                    message: errMsg,
+                  });
+                }
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white"
               style={{ backgroundColor: 'var(--accent-primary)' }}
             >

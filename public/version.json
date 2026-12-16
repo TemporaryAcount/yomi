@@ -1,6 +1,6 @@
 {
-  "version": "1.2.4",
-  "buildDate": "2026-12-16T02:13:00Z",
+  "version": "1.2.5",
+  "buildDate": "2026-12-16T02:16:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Fixed duplicate Access-Control-Allow-Origin header on OTA endpoints"
+  "releaseNotes": "Surface native OTA download/apply errors instead of silent reload fallback"
 }
