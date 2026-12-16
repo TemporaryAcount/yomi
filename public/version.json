@@ -1,6 +1,6 @@
 {
-  "version": "1.2.16",
-  "buildDate": "2026-12-16T03:03:00Z",
+  "version": "1.2.17",
+  "buildDate": "2026-12-16T03:21:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Include SHA-256 checksum in version.json for CapacitorUpdater OTA downloads"
+  "releaseNotes": "Updated web favicon and Android launcher icon to match the Yomi emerald よ logo"
 }
