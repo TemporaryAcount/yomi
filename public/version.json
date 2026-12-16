@@ -1,6 +1,6 @@
 {
-  "version": "1.2.6",
-  "buildDate": "2026-12-16T02:19:00Z",
+  "version": "1.2.7",
+  "buildDate": "2026-12-16T02:21:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Fixed infinite re-fetch/render freeze loop in BookDetailView and ReaderView"
+  "releaseNotes": "Auto-sync extension sources on Settings open and make extensions and AI feature toggles collapsible"
 }

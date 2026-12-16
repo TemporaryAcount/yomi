@@ -3,6 +3,8 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   Eye,
   EyeOff,
@@ -180,6 +182,18 @@ export const SettingsPage: React.FC = () => {
     (s) => s.installExternalExtensionFile
   );
   const [extSearch, setExtSearch] = useState('');
+  const [aiFeaturesExpanded, setAiFeaturesExpanded] = useState(false);
+  const [extensionsExpanded, setExtensionsExpanded] = useState(false);
+
+  // Auto-sync extension sources when opening Settings if not yet synced
+  React.useEffect(() => {
+    if (
+      repoSyncStatus === 'idle' ||
+      (backendStatus === 'connected' && extensions.length === 0)
+    ) {
+      void refreshExtensions();
+    }
+  }, [repoSyncStatus, backendStatus, extensions.length, refreshExtensions]);
 
   // Workers AI Store state
   const workersAiUrl = useAiStore((s) => s.workersAiUrl);
@@ -609,72 +623,103 @@ export const SettingsPage: React.FC = () => {
           )}
         </form>
 
-        {/* Individual AI Feature Toggles */}
+        {/* Collapsible Individual AI Feature Toggles */}
         <div
           className="space-y-2.5 pt-2 border-t"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <div
-            className="text-[11px] font-bold uppercase tracking-wider"
-            style={{ color: 'var(--text-muted)' }}
+          <button
+            type="button"
+            onClick={() => setAiFeaturesExpanded((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left py-1"
           >
-            Individual AI Feature Toggles
-          </div>
+            <div className="flex items-center gap-2">
+              <span
+                className="text-[11px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Individual AI Feature Toggles
+              </span>
+              <span
+                className="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent-primary)',
+                }}
+              >
+                {Object.values(aiFeatures).filter(Boolean).length}/
+                {AI_FEATURE_ITEMS.length} On
+              </span>
+            </div>
+            {aiFeaturesExpanded ? (
+              <ChevronUp
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
+            ) : (
+              <ChevronDown
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
+            )}
+          </button>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {AI_FEATURE_ITEMS.map((item) => {
-              const enabled = aiFeatures[item.key];
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => void toggleFeature(item.key)}
-                  className="flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition"
-                  style={{
-                    backgroundColor: 'var(--bg-primary)',
-                    borderColor: enabled
-                      ? 'var(--accent-primary)'
-                      : 'var(--border-subtle)',
-                  }}
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold truncate">
-                        {item.label}
-                      </span>
-                      <span
-                        className="text-[10px] font-mono px-1.5 py-0.2 rounded"
-                        style={{
-                          backgroundColor: 'var(--bg-card)',
-                          color: 'var(--text-muted)',
-                        }}
-                      >
-                        {item.endpoint}
-                      </span>
-                    </div>
-                    <p
-                      className="text-[11px] mt-0.5 truncate"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {item.description}
-                    </p>
-                  </div>
-
-                  <span
-                    className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase shrink-0"
+          {aiFeaturesExpanded && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {AI_FEATURE_ITEMS.map((item) => {
+                const enabled = aiFeatures[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => void toggleFeature(item.key)}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition"
                     style={{
-                      backgroundColor: enabled
+                      backgroundColor: 'var(--bg-primary)',
+                      borderColor: enabled
                         ? 'var(--accent-primary)'
-                        : 'var(--bg-card)',
-                      color: enabled ? '#FFFFFF' : 'var(--text-muted)',
+                        : 'var(--border-subtle)',
                     }}
                   >
-                    {enabled ? 'On' : 'Off'}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold truncate">
+                          {item.label}
+                        </span>
+                        <span
+                          className="text-[10px] font-mono px-1.5 py-0.2 rounded"
+                          style={{
+                            backgroundColor: 'var(--bg-card)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {item.endpoint}
+                        </span>
+                      </div>
+                      <p
+                        className="text-[11px] mt-0.5 truncate"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {item.description}
+                      </p>
+                    </div>
+
+                    <span
+                      className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase shrink-0"
+                      style={{
+                        backgroundColor: enabled
+                          ? 'var(--accent-primary)'
+                          : 'var(--bg-card)',
+                        color: enabled ? '#FFFFFF' : 'var(--text-muted)',
+                      }}
+                    >
+                      {enabled ? 'On' : 'Off'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
 
@@ -1155,57 +1200,89 @@ export const SettingsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Live Suwayomi Extensions Search & External APK Install */}
-        <div className="space-y-3 pt-1">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div
-              className="text-[11px] font-bold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              Available &amp; Installed Extensions ({extensions.length})
-            </div>
-
+        {/* Collapsible Live Suwayomi Extensions Search & External APK Install */}
+        <div
+          className="space-y-3 pt-2 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <button
+            type="button"
+            onClick={() => setExtensionsExpanded((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left py-1"
+          >
             <div className="flex items-center gap-2">
-              <div
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border flex-1 sm:w-52"
+              <span
+                className="text-[11px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Available &amp; Installed Extensions
+              </span>
+              <span
+                className="px-2 py-0.5 rounded-full text-[10px] font-bold"
                 style={{
-                  backgroundColor: 'var(--bg-primary)',
-                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent-primary)',
                 }}
               >
-                <Search
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-                <input
-                  type="text"
-                  value={extSearch}
-                  onChange={(e) => setExtSearch(e.target.value)}
-                  placeholder="Filter extensions (MangaDex, EN)..."
-                  className="w-full bg-transparent text-xs focus:outline-none"
-                  style={{ color: 'var(--text-primary)' }}
-                />
-              </div>
-
-              <label
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer shrink-0 hover:opacity-85"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>APK</span>
-                <input
-                  type="file"
-                  accept=".apk"
-                  className="sr-only"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void installExternalExtensionFile(file);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
+                {extensions.filter((e) => e.installed).length} installed /{' '}
+                {extensions.length} total
+              </span>
             </div>
-          </div>
+            {extensionsExpanded ? (
+              <ChevronUp
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
+            ) : (
+              <ChevronDown
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
+            )}
+          </button>
+
+          {extensionsExpanded && (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <div
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border flex-1"
+                  style={{
+                    backgroundColor: 'var(--bg-primary)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <Search
+                    className="w-3.5 h-3.5 shrink-0"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={extSearch}
+                    onChange={(e) => setExtSearch(e.target.value)}
+                    placeholder="Filter extensions (MangaDex, EN)..."
+                    className="w-full bg-transparent text-xs focus:outline-none"
+                    style={{ color: 'var(--text-primary)' }}
+                  />
+                </div>
+
+                <label
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-semibold border cursor-pointer shrink-0 hover:opacity-85"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>APK</span>
+                  <input
+                    type="file"
+                    accept=".apk"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void installExternalExtensionFile(file);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
 
           {visibleExtensions.length === 0 ? (
             <div
@@ -1314,6 +1391,8 @@ export const SettingsPage: React.FC = () => {
                   </div>
                 );
               })}
+            </div>
+          )}
             </div>
           )}
         </div>
