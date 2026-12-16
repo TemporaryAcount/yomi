@@ -200,6 +200,10 @@ interface LibraryState {
     manga: MangaEntry;
     progress: LibraryProgress;
   }>;
+  getReadingHistoryList: () => Array<{
+    manga: MangaEntry;
+    progress: LibraryProgress;
+  }>;
   getFavoredTags: () => string[];
 }
 
@@ -917,6 +921,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
           p.readingStatus !== 'None' &&
           visibleMap.has(p.mangaId)
       )
+      .sort((a, b) => b.lastReadAt - a.lastReadAt)
+      .map((progress) => ({
+        manga: visibleMap.get(progress.mangaId)!,
+        progress,
+      }));
+  },
+
+  getReadingHistoryList: () => {
+    const visible = get().getVisibleCatalog();
+    const visibleMap = new Map(visible.map((m) => [m.id, m]));
+    const { progressMap } = get();
+
+    return Object.values(progressMap)
+      .filter((p) => visibleMap.has(p.mangaId) && p.lastReadAt > 0)
       .sort((a, b) => b.lastReadAt - a.lastReadAt)
       .map((progress) => ({
         manga: visibleMap.get(progress.mangaId)!,

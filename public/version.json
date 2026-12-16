@@ -1,6 +1,6 @@
 {
-  "version": "1.2.10",
-  "buildDate": "2026-12-16T02:31:00Z",
+  "version": "1.2.11",
+  "buildDate": "2026-12-16T02:34:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Enable immersive fullscreen on Android and double-tap to reveal right-side reader controls"
+  "releaseNotes": "Added Reading History horizontal slider under Featured Spotlight on Home"
 }
