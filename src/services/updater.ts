@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
-export const APP_VERSION = '1.2.5';
+export const APP_VERSION = '1.2.6';
 export const INSTALLED_APP_VERSION = APP_VERSION;
 
 export const VERSION_MANIFEST_URL =

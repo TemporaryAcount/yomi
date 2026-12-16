@@ -1,6 +1,6 @@
 {
-  "version": "1.2.5",
-  "buildDate": "2026-12-16T02:16:00Z",
+  "version": "1.2.6",
+  "buildDate": "2026-12-16T02:19:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Surface native OTA download/apply errors instead of silent reload fallback"
+  "releaseNotes": "Fixed infinite re-fetch/render freeze loop in BookDetailView and ReaderView"
 }

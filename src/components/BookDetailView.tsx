@@ -123,7 +123,11 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
     return () => {
       cancelled = true;
     };
-  }, [manga, loadMangaDetail, enrichMangaMetadata]);
+    // Only re-run when switching to a different manga.id; depending on `manga`
+    // object reference causes an infinite loop when loadMangaDetail/enrichMangaMetadata
+    // updates the catalog entry in Zustand.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manga.id]);
 
   // Load Franchise / Universe Reading Order (/universe-order)
   const fetchUniverseGuide = useCallback(async () => {

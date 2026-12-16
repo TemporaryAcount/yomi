@@ -182,7 +182,8 @@ const ReaderCanvas: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [manga]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [manga.id]);
 
   const currentChapter = useMemo(() => {
     return (
