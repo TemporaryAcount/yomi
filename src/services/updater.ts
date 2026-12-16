@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
-export const APP_VERSION = '1.2.11';
+export const APP_VERSION = '1.2.12';
 export const INSTALLED_APP_VERSION = APP_VERSION;
 
 export const VERSION_MANIFEST_URL =
@@ -147,9 +147,25 @@ export async function applyUpdateAndReload(
       await CapacitorUpdater.set(bundle);
       return null;
     } catch (err) {
-      return err instanceof Error
-        ? `OTA download/apply failed: ${err.message}`
-        : 'OTA download/apply failed.';
+      let detail = '';
+      if (err instanceof Error) {
+        detail = err.message;
+      } else if (typeof err === 'string') {
+        detail = err;
+      } else if (err && typeof err === 'object') {
+        const rec = err as Record<string, unknown>;
+        const msg =
+          typeof rec.message === 'string'
+            ? rec.message
+            : typeof rec.error === 'string'
+              ? rec.error
+              : JSON.stringify(err);
+        const code = typeof rec.code === 'string' ? ` [${rec.code}]` : '';
+        detail = `${msg}${code}`;
+      } else {
+        detail = String(err);
+      }
+      return `OTA download/apply failed: ${detail}`;
     }
   }
 
