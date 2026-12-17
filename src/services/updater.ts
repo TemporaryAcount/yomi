@@ -17,11 +17,14 @@ export interface UpdateCheckResult {
   latestVersion: string;
   releaseNotes?: string;
   downloadUrl?: string;
+  apkUrl?: string;
   bundleUrl?: string;
   checksum?: string;
   checkedAt: number;
   message: string;
 }
+
+export type UpdateProgressCallback = (percent: number, stage: string) => void;
 
 export async function notifyOtaAppReady(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
@@ -44,13 +47,30 @@ function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+function formatErrorDetail(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  if (err && typeof err === 'object') {
+    const rec = err as Record<string, unknown>;
+    const msg =
+      typeof rec.message === 'string'
+        ? rec.message
+        : typeof rec.error === 'string'
+          ? rec.error
+          : JSON.stringify(err);
+    const code = typeof rec.code === 'string' ? ` [${rec.code}]` : '';
+    return `${msg}${code}`;
+  }
+  return String(err);
+}
+
 export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
   const checkedAt = Date.now();
 
   // Tier 1: Cloudflare Workers Static Assets OTA manifest
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 4500);
+    const timer = window.setTimeout(() => controller.abort(), 5000);
     const otaRes = await fetch(`${VERSION_MANIFEST_URL}?t=${Date.now()}`, {
       cache: 'no-store',
       signal: controller.signal,
@@ -67,6 +87,7 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
           bundleUrl?: string;
           checksum?: string;
           url?: string;
+          apkUrl?: string;
         };
         if (manifest.version) {
           const cleanVersion = manifest.version.replace(/^v/i, '');
@@ -78,6 +99,7 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
             latestVersion: cleanVersion,
             releaseNotes: notes,
             downloadUrl: manifest.url,
+            apkUrl: manifest.apkUrl,
             bundleUrl: manifest.bundleUrl || DEFAULT_OTA_BUNDLE_URL,
             checksum: manifest.checksum,
             checkedAt,
@@ -92,10 +114,10 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
     // Proceed to GitHub Releases tier
   }
 
-  // Tier 2: GitHub Releases manifest
+  // Tier 2: GitHub Releases manifest + APK asset fallback
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 4500);
+    const timer = window.setTimeout(() => controller.abort(), 5000);
     const ghRes = await fetch(GITHUB_RELEASES_URL, {
       headers: { Accept: 'application/vnd.github+json' },
       signal: controller.signal,
@@ -107,21 +129,27 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
         tag_name?: string;
         body?: string;
         html_url?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
       };
       const tag = (release.tag_name || INSTALLED_APP_VERSION).replace(
         /^v/i,
         ''
       );
       const isNewer = compareSemver(tag, INSTALLED_APP_VERSION) > 0;
+      const apkAsset = release.assets?.find((a) =>
+        a.name?.toLowerCase().endsWith('.apk')
+      );
+
       return {
         status: isNewer ? 'update-available' : 'up-to-date',
         installedVersion: INSTALLED_APP_VERSION,
         latestVersion: tag,
         releaseNotes: release.body,
         downloadUrl: release.html_url,
+        apkUrl: apkAsset?.browser_download_url,
         checkedAt,
         message: isNewer
-          ? `Yomi v${tag} available on GitHub Releases.`
+          ? `Yomi v${tag} is available on GitHub Releases.`
           : `Yomi v${INSTALLED_APP_VERSION} is up to date.`,
       };
     }
@@ -139,40 +167,52 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
 }
 
 export async function applyUpdateAndReload(
-  update?: UpdateCheckResult | null
+  update?: UpdateCheckResult | null,
+  onProgress?: UpdateProgressCallback
 ): Promise<string | null> {
   if (Capacitor.isNativePlatform() && update?.bundleUrl) {
+    let downloadHandle: { remove: () => Promise<void> } | null = null;
     try {
+      onProgress?.(5, 'Connecting to OTA server...');
+      downloadHandle = await CapacitorUpdater.addListener(
+        'updaterEvent',
+        (event) => {
+          if (event.type === 'download') {
+            const pct = Math.min(
+              99,
+              Math.max(5, Math.round(event.data.percent))
+            );
+            onProgress?.(pct, `Downloading OTA bundle (${pct}%)...`);
+          }
+        }
+      );
+
       const bundle = await CapacitorUpdater.download({
         url: update.bundleUrl,
         version: update.latestVersion,
         checksum: update.checksum,
       });
+      onProgress?.(100, 'Applying update & reloading...');
       await CapacitorUpdater.set(bundle);
       return null;
     } catch (err) {
-      let detail = '';
-      if (err instanceof Error) {
-        detail = err.message;
-      } else if (typeof err === 'string') {
-        detail = err;
-      } else if (err && typeof err === 'object') {
-        const rec = err as Record<string, unknown>;
-        const msg =
-          typeof rec.message === 'string'
-            ? rec.message
-            : typeof rec.error === 'string'
-              ? rec.error
-              : JSON.stringify(err);
-        const code = typeof rec.code === 'string' ? ` [${rec.code}]` : '';
-        detail = `${msg}${code}`;
-      } else {
-        detail = String(err);
+      return `OTA update failed: ${formatErrorDetail(err)}`;
+    } finally {
+      if (downloadHandle) {
+        void downloadHandle.remove();
       }
-      return `OTA download/apply failed: ${detail}`;
     }
   }
 
+  if (Capacitor.isNativePlatform() && (update?.apkUrl || update?.downloadUrl)) {
+    const target = update.apkUrl || update.downloadUrl;
+    if (target) {
+      window.open(target, '_blank', 'noopener,noreferrer');
+      return null;
+    }
+  }
+
+  onProgress?.(50, 'Clearing web cache...');
   try {
     if ('caches' in window) {
       const keys = await window.caches.keys();
@@ -185,6 +225,7 @@ export async function applyUpdateAndReload(
   } catch {
     // Ignore cache clear failures
   }
+  onProgress?.(100, 'Reloading...');
   window.location.reload();
   return null;
 }

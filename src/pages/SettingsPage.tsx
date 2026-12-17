@@ -244,6 +244,10 @@ export const SettingsPage: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<{
+    percent: number;
+    stage: string;
+  } | null>(null);
 
   const visibleExtensions = useMemo(() => {
     const allowNsfw = vaultEnabled && vaultUnlocked;
@@ -1046,8 +1050,12 @@ export const SettingsPage: React.FC = () => {
               disabled={applyingUpdate}
               onClick={async () => {
                 setApplyingUpdate(true);
+                setUpdateProgress({ percent: 0, stage: 'Starting update...' });
                 try {
-                  const errMsg = await applyUpdateAndReload(updateInfo);
+                  const errMsg = await applyUpdateAndReload(
+                    updateInfo,
+                    (percent, stage) => setUpdateProgress({ percent, stage })
+                  );
                   if (errMsg) {
                     setUpdateInfo({
                       ...updateInfo,
@@ -1074,7 +1082,9 @@ export const SettingsPage: React.FC = () => {
               <Download
                 className={`w-3.5 h-3.5 ${applyingUpdate ? 'animate-bounce' : ''}`}
               />
-              {applyingUpdate ? 'Downloading OTA...' : 'Update & Reload'}
+              {applyingUpdate
+                ? `${updateProgress?.percent ?? 0}% Updating...`
+                : 'Update & Reload'}
             </button>
           ) : (
             <button
@@ -1091,16 +1101,45 @@ export const SettingsPage: React.FC = () => {
           )}
         </div>
 
+        {applyingUpdate && updateProgress && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] font-semibold">
+              <span>{updateProgress.stage}</span>
+              <span>{updateProgress.percent}%</span>
+            </div>
+            <div className="h-1.5 w-full rounded-full overflow-hidden bg-black/25">
+              <div
+                className="h-full rounded-full transition-all duration-200"
+                style={{
+                  width: `${updateProgress.percent}%`,
+                  backgroundColor: 'var(--accent-primary)',
+                }}
+              />
+            </div>
+          </div>
+        )}
+
         {updateInfo && (
           <div
-            className="text-xs px-3 py-2 rounded-xl border"
+            className="text-xs px-3 py-2 rounded-xl border space-y-2"
             style={{
               backgroundColor: 'var(--bg-primary)',
               borderColor: 'var(--border-subtle)',
               color: 'var(--text-secondary)',
             }}
           >
-            {updateInfo.message}
+            <div>{updateInfo.message}</div>
+            {(updateInfo.apkUrl || updateInfo.downloadUrl) && (
+              <a
+                href={updateInfo.apkUrl || updateInfo.downloadUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold underline"
+                style={{ color: 'var(--accent-primary)' }}
+              >
+                Download APK / Release
+              </a>
+            )}
           </div>
         )}
       </section>
