@@ -66,6 +66,7 @@ export interface LibraryProgress {
   currentPage: number;
   totalPages: number;
   lastReadAt: number;
+  updatedAt?: number;
   inLibrary: boolean;
 }
 

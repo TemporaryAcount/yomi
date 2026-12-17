@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowRight, Flame, History, Play, RefreshCw, Settings, WifiOff } from 'lucide-react';
+import { ArrowRight, Flame, RefreshCw, Settings, WifiOff } from 'lucide-react';
 import { ContinueReadingShelf } from '../components/ContinueReadingShelf';
 import { MangaCard } from '../components/MangaCard';
 import { SourceDiagnosticBadge } from '../components/SourceDiagnosticBadge';
@@ -24,9 +24,6 @@ export const HomePage: React.FC = () => {
   const getContinueReadingList = useLibraryStore(
     (s) => s.getContinueReadingList
   );
-  const getReadingHistoryList = useLibraryStore(
-    (s) => s.getReadingHistoryList
-  );
 
   const spotlightEntries = useMemo(
     () => getSpotlightQueue(),
@@ -36,12 +33,6 @@ export const HomePage: React.FC = () => {
 
   const continueReadingItems = useMemo(
     () => getContinueReadingList(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [catalog, progressMap, vaultEnabled, vaultUnlocked]
-  );
-
-  const readingHistoryItems = useMemo(
-    () => getReadingHistoryList(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [catalog, progressMap, vaultEnabled, vaultUnlocked]
   );
@@ -127,94 +118,6 @@ export const HomePage: React.FC = () => {
         onOpenDetails={(id) => openBookDetail(id)}
         variant="home"
       />
-
-      {/* Reading History Horizontal Slider */}
-      {readingHistoryItems.length > 0 && (
-        <section aria-label="Reading History" className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <History
-                className="w-4 h-4"
-                style={{ color: 'var(--accent-primary)' }}
-              />
-              <h2 className="text-base sm:text-lg font-bold tracking-tight">
-                Reading History
-              </h2>
-            </div>
-            <span
-              className="text-xs font-medium"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {readingHistoryItems.length} recent
-            </span>
-          </div>
-
-          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x snap-mandatory">
-            {readingHistoryItems.map(({ manga, progress }) => (
-              <div
-                key={manga.id}
-                onClick={() => openBookDetail(manga.id)}
-                className="yomi-card snap-start shrink-0 w-32 sm:w-36 rounded-2xl overflow-hidden cursor-pointer group flex flex-col"
-              >
-                <div className="relative aspect-[3/4] w-full overflow-hidden bg-slate-900">
-                  {manga.coverUrl ? (
-                    <img
-                      src={manga.coverUrl}
-                      alt={manga.title}
-                      loading="lazy"
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center p-2 text-center text-[11px] font-bold text-white/60">
-                      {manga.title}
-                    </div>
-                  )}
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      background:
-                        'linear-gradient(180deg, rgba(0,0,0,0) 45%, rgba(0,0,0,0.88) 100%)',
-                    }}
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Resume ${manga.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openReader(
-                        manga.id,
-                        progress.currentChapterNumber,
-                        progress.currentPage
-                      );
-                    }}
-                    className="absolute right-2 bottom-2 w-8 h-8 rounded-full flex items-center justify-center text-white shadow-lg transition active:scale-90"
-                    style={{
-                      backgroundColor: 'var(--accent-primary)',
-                      boxShadow: '0 4px 14px var(--accent-glow)',
-                    }}
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
-                  </button>
-                  <span className="absolute left-2 bottom-2 text-[10px] font-bold text-white/95">
-                    Ch. {progress.currentChapterNumber}
-                  </span>
-                </div>
-                <div className="p-2">
-                  <div className="text-xs font-semibold line-clamp-1">
-                    {manga.title}
-                  </div>
-                  <div
-                    className="text-[10px] mt-0.5"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    Page {progress.currentPage}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       {/* Continue Reading Shelf */}
       <ContinueReadingShelf

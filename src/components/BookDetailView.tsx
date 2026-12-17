@@ -6,22 +6,32 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   Check,
+  CheckSquare,
   Download,
   GitBranch,
+  HardDriveDownload,
   Loader2,
   Play,
   RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
+  Square,
   Star,
+  Trash2,
   X,
 } from 'lucide-react';
 import { fetchChapterPages, fetchChaptersForManga } from '../api/suwayomi';
 import {
-  cacheChapterLocally,
-  listCachedChapterIds,
-} from '../services/chapterCache';
+  deleteAllOfflineChaptersForManga,
+  deleteOfflineChapter,
+  deleteOfflineChapters,
+  downloadChapterOffline,
+  formatDownloadBytes,
+  getMangaDownloadSummary,
+  getOfflineDownloadsForManga,
+  isNativeOfflineDownloadsSupported,
+} from '../services/offlineDownloads';
 import {
   type SpoilerSafeGlossaryResult,
   type UniverseOrderResult,
@@ -79,9 +89,30 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
   const [sortDesc, setSortDesc] = useState(true);
   const [chapterSearch, setChapterSearch] = useState('');
   const [selectedRangeIndex, setSelectedRangeIndex] = useState(0);
-  const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
-  const [cachingChapterId, setCachingChapterId] = useState<string | null>(null);
+  const [downloadedIds, setDownloadedIds] = useState<Set<string>>(() => {
+    const list = getOfflineDownloadsForManga(manga.id);
+    return new Set(list.map((d) => d.chapterId));
+  });
+  const [downloadSummary, setDownloadSummary] = useState<{
+    count: number;
+    totalBytes: number;
+  }>(() => getMangaDownloadSummary(manga.id));
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [downloadingChapterId, setDownloadingChapterId] = useState<string | null>(
+    null
+  );
+  const [batchDownloadProgress, setBatchDownloadProgress] = useState<{
+    currentChapterIdx: number;
+    totalChapters: number;
+    currentPage: number;
+    totalPages: number;
+  } | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
+  const isNativeOffline = isNativeOfflineDownloadsSupported();
 
   // Universe Reading Order state (/universe-order)
   const universeRequestKey = `${manga.id}:${manga.title}:${manga.author}`;
@@ -98,28 +129,30 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
   const [glossaryResult, setGlossaryResult] =
     useState<SpoilerSafeGlossaryResult | null>(null);
 
+  const refreshOfflineDownloadState = useCallback(() => {
+    const list = getOfflineDownloadsForManga(manga.id);
+    setDownloadedIds(new Set(list.map((d) => d.chapterId)));
+    setDownloadSummary(getMangaDownloadSummary(manga.id));
+  }, [manga.id]);
+
   const reloadChapters = useCallback(() => {
     void loadMangaDetail(manga.id);
-    Promise.all([fetchChaptersForManga(manga), listCachedChapterIds()]).then(
-      ([loadedChapters, cached]) => {
-        setChaptersState({ mangaId: manga.id, items: loadedChapters });
-        setCachedIds(cached);
-      }
-    );
-  }, [manga, loadMangaDetail]);
+    void fetchChaptersForManga(manga).then((loadedChapters) => {
+      setChaptersState({ mangaId: manga.id, items: loadedChapters });
+      refreshOfflineDownloadState();
+    });
+  }, [manga, loadMangaDetail, refreshOfflineDownloadState]);
 
   useEffect(() => {
     let cancelled = false;
     void loadMangaDetail(manga.id);
     void enrichMangaMetadata(manga.id);
 
-    Promise.all([fetchChaptersForManga(manga), listCachedChapterIds()]).then(
-      ([loadedChapters, cached]) => {
-        if (cancelled) return;
-        setChaptersState({ mangaId: manga.id, items: loadedChapters });
-        setCachedIds(cached);
-      }
-    );
+    void fetchChaptersForManga(manga).then((loadedChapters) => {
+      if (cancelled) return;
+      setChaptersState({ mangaId: manga.id, items: loadedChapters });
+      refreshOfflineDownloadState();
+    });
 
     return () => {
       cancelled = true;
@@ -244,14 +277,132 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
       ? progress.readingStatus
       : 'None';
 
-  const handleCacheChapter = async (ch: ChapterItem) => {
-    if (cachedIds.has(ch.id) || cachingChapterId) return;
-    setCachingChapterId(ch.id);
-    const pages = await fetchChapterPages(manga, ch);
-    await cacheChapterLocally(ch.id, manga.id, pages);
-    setCachedIds((prev) => new Set([...prev, ch.id]));
-    setCachingChapterId(null);
+  const handleDownloadSingleChapter = async (ch: ChapterItem) => {
+    if (downloadedIds.has(ch.id) || downloadingChapterId || batchDownloadProgress) {
+      return;
+    }
+    setDownloadError(null);
+    setDownloadingChapterId(ch.id);
+    try {
+      const pages = await fetchChapterPages(manga, ch);
+      if (pages.length === 0) {
+        setDownloadError(`No pages returned for ${ch.title}`);
+        return;
+      }
+      await downloadChapterOffline({
+        manga,
+        chapter: ch,
+        pageUrls: pages,
+      });
+      refreshOfflineDownloadState();
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error ? err.message : `Failed to download ${ch.title}`
+      );
+    } finally {
+      setDownloadingChapterId(null);
+    }
   };
+
+  const handleDeleteSingleChapter = async (chapterId: string) => {
+    await deleteOfflineChapter(chapterId);
+    refreshOfflineDownloadState();
+  };
+
+  const toggleChapterSelection = (chapterId: string) => {
+    setSelectedChapterIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(chapterId)) next.delete(chapterId);
+      else next.add(chapterId);
+      return next;
+    });
+  };
+
+  const selectNextUnread = (count: number) => {
+    const asc = chapters.slice().sort((a, b) => a.number - b.number);
+    const currentNum = progress?.currentChapterNumber ?? 0;
+    const unread = asc.filter(
+      (c) => !c.read && c.number >= currentNum
+    );
+    const pool = unread.length > 0 ? unread : asc.filter((c) => !c.read);
+    const picked = pool.slice(0, count).map((c) => c.id);
+    setSelectedChapterIds(new Set(picked));
+  };
+
+  const handleDownloadSelected = async () => {
+    if (batchDownloadProgress || selectedChapterIds.size === 0) return;
+    const targets = chapters
+      .filter((c) => selectedChapterIds.has(c.id) && !downloadedIds.has(c.id))
+      .sort((a, b) => a.number - b.number);
+
+    if (targets.length === 0) return;
+    setDownloadError(null);
+
+    for (let i = 0; i < targets.length; i++) {
+      const ch = targets[i];
+      setDownloadingChapterId(ch.id);
+      setBatchDownloadProgress({
+        currentChapterIdx: i + 1,
+        totalChapters: targets.length,
+        currentPage: 0,
+        totalPages: ch.pageCount || 1,
+      });
+
+      try {
+        const pages = await fetchChapterPages(manga, ch);
+        if (pages.length === 0) continue;
+        await downloadChapterOffline({
+          manga,
+          chapter: ch,
+          pageUrls: pages,
+          onPageProgress: (pageIdx, totalPages) => {
+            setBatchDownloadProgress({
+              currentChapterIdx: i + 1,
+              totalChapters: targets.length,
+              currentPage: pageIdx,
+              totalPages,
+            });
+          },
+        });
+        refreshOfflineDownloadState();
+      } catch (err) {
+        setDownloadError(
+          err instanceof Error ? err.message : `Failed on ${ch.title}`
+        );
+      }
+    }
+
+    setDownloadingChapterId(null);
+    setBatchDownloadProgress(null);
+    setSelectedChapterIds(new Set());
+    setSelectMode(false);
+  };
+
+  const handleDeleteSelected = async () => {
+    if (selectedChapterIds.size === 0) return;
+    await deleteOfflineChapters(Array.from(selectedChapterIds));
+    refreshOfflineDownloadState();
+    setSelectedChapterIds(new Set());
+    setSelectMode(false);
+  };
+
+  const handleDeleteAllDownloads = async () => {
+    await deleteAllOfflineChaptersForManga(manga.id);
+    refreshOfflineDownloadState();
+  };
+
+  const selectedDownloadableCount = useMemo(
+    () =>
+      Array.from(selectedChapterIds).filter((id) => !downloadedIds.has(id))
+        .length,
+    [selectedChapterIds, downloadedIds]
+  );
+  const selectedDeletableCount = useMemo(
+    () =>
+      Array.from(selectedChapterIds).filter((id) => downloadedIds.has(id))
+        .length,
+    [selectedChapterIds, downloadedIds]
+  );
 
   return (
     <div
@@ -877,6 +1028,26 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
 
             <button
               type="button"
+              onClick={() => {
+                setSelectMode((v) => !v);
+                setSelectedChapterIds(new Set());
+              }}
+              className="yomi-card inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0"
+              style={
+                selectMode
+                  ? {
+                      borderColor: 'var(--accent-primary)',
+                      color: 'var(--accent-primary)',
+                    }
+                  : undefined
+              }
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+              {selectMode ? 'Done' : 'Select Chapters'}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSortDesc((v) => !v)}
               className="yomi-card inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0"
             >
@@ -885,6 +1056,125 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
             </button>
           </div>
         </div>
+
+        {/* Manga-level Downloaded Summary + Web Fallback Note */}
+        {(downloadSummary.count > 0 || !isNativeOffline) && (
+          <div className="yomi-card rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <HardDriveDownload
+                className="w-4 h-4 shrink-0"
+                style={{ color: 'var(--accent-primary)' }}
+              />
+              {downloadSummary.count > 0 ? (
+                <span className="font-semibold">
+                  {downloadSummary.count} downloaded ·{' '}
+                  {formatDownloadBytes(downloadSummary.totalBytes)}
+                </span>
+              ) : (
+                <span style={{ color: 'var(--text-muted)' }}>
+                  Offline downloads work best in the Android app.
+                </span>
+              )}
+            </div>
+
+            {downloadSummary.count > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleDeleteAllDownloads()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold text-rose-400 border border-rose-500/30 hover:bg-rose-500/10"
+              >
+                <Trash2 className="w-3 h-3" />
+                Delete All Downloads
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Select Chapters Quick Action Bar */}
+        {selectMode && (
+          <div className="yomi-card rounded-2xl p-3 space-y-2.5 border">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => selectNextUnread(5)}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-primary)',
+                }}
+              >
+                Select Next 5 Unread
+              </button>
+              <button
+                type="button"
+                onClick={() => selectNextUnread(10)}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-primary)',
+                }}
+              >
+                Select Next 10 Unread
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedChapterIds(new Set())}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                Clear
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={
+                  selectedDownloadableCount === 0 || Boolean(batchDownloadProgress)
+                }
+                onClick={() => void handleDownloadSelected()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-45"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                {batchDownloadProgress ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Downloading {batchDownloadProgress.currentChapterIdx}/
+                    {batchDownloadProgress.totalChapters} — Page{' '}
+                    {batchDownloadProgress.currentPage}/
+                    {batchDownloadProgress.totalPages}
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3.5 h-3.5" />
+                    Download Selected ({selectedDownloadableCount})
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  selectedDeletableCount === 0 || Boolean(batchDownloadProgress)
+                }
+                onClick={() => void handleDeleteSelected()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-400 border border-rose-500/30 disabled:opacity-40"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Selected ({selectedDeletableCount})
+              </button>
+            </div>
+          </div>
+        )}
+
+        {downloadError && (
+          <div className="rounded-xl px-3 py-2 text-xs text-rose-300 bg-rose-500/15 border border-rose-500/30">
+            {downloadError}
+          </div>
+        )}
 
         {/* Chapter Range Pagination Tabs (e.g. 1-50, 51-100) */}
         {!chapterSearch && chapterRanges.length > 1 && (
@@ -944,25 +1234,52 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
           <div className="space-y-2">
             {displayedChapters.map((ch) => {
               const isCurrent = progress?.currentChapterNumber === ch.number;
-              const isCached = cachedIds.has(ch.id);
-              const isCaching = cachingChapterId === ch.id;
+              const isDownloaded = downloadedIds.has(ch.id);
+              const isDownloading = downloadingChapterId === ch.id;
+              const isSelected = selectedChapterIds.has(ch.id);
 
               return (
                 <div
                   key={ch.id}
                   className="yomi-card rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
                   style={{
-                    borderColor: isCurrent
+                    borderColor: isSelected
                       ? 'var(--accent-primary)'
-                      : 'var(--border-subtle)',
+                      : isCurrent
+                        ? 'var(--accent-primary)'
+                        : 'var(--border-subtle)',
                   }}
                 >
+                  {selectMode && (
+                    <button
+                      type="button"
+                      aria-label={`Select ${ch.title}`}
+                      onClick={() => toggleChapterSelection(ch.id)}
+                      className="p-1 rounded-lg shrink-0"
+                      style={{
+                        color: isSelected
+                          ? 'var(--accent-primary)'
+                          : 'var(--text-muted)',
+                      }}
+                    >
+                      {isSelected ? (
+                        <CheckSquare className="w-4 h-4" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => openReader(manga.id, ch.number, 1)}
+                    onClick={() =>
+                      selectMode
+                        ? toggleChapterSelection(ch.id)
+                        : openReader(manga.id, ch.number)
+                    }
                     className="flex-1 min-w-0 text-left"
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-xs sm:text-sm font-bold truncate">
                         {ch.title}
                       </span>
@@ -977,6 +1294,12 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
                           Current
                         </span>
                       )}
+                      {isDownloaded && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-400">
+                          <Check className="w-2.5 h-2.5" />
+                          Offline Ready
+                        </span>
+                      )}
                     </div>
                     <div
                       className="text-[11px] mt-0.5"
@@ -987,28 +1310,36 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
                     </div>
                   </button>
 
-                  <button
-                    type="button"
-                    aria-label={
-                      isCached ? 'Chapter cached offline' : 'Cache chapter offline'
-                    }
-                    onClick={() => void handleCacheChapter(ch)}
-                    className="p-2 rounded-lg border transition shrink-0"
-                    style={{
-                      borderColor: 'var(--border-subtle)',
-                      color: isCached
-                        ? 'var(--accent-primary)'
-                        : 'var(--text-muted)',
-                    }}
-                  >
-                    {isCached ? (
-                      <Check className="w-4 h-4" />
-                    ) : (
-                      <Download
-                        className={`w-4 h-4 ${isCaching ? 'animate-bounce' : ''}`}
-                      />
-                    )}
-                  </button>
+                  {isDownloaded ? (
+                    <button
+                      type="button"
+                      aria-label={`Delete offline download for ${ch.title}`}
+                      onClick={() => void handleDeleteSingleChapter(ch.id)}
+                      className="p-2 rounded-lg border transition shrink-0 text-rose-400 border-rose-500/30 hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Download ${ch.title} offline`}
+                      disabled={isDownloading || Boolean(batchDownloadProgress)}
+                      onClick={() => void handleDownloadSingleChapter(ch)}
+                      className="p-2 rounded-lg border transition shrink-0 disabled:opacity-50"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        color: isDownloading
+                          ? 'var(--accent-primary)'
+                          : 'var(--text-muted)',
+                      }}
+                    >
+                      {isDownloading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                    </button>
+                  )}
                 </div>
               );
             })}

@@ -9,7 +9,7 @@ interface ContinueReadingShelfProps {
 }
 
 export const ContinueReadingShelf: React.FC<ContinueReadingShelfProps> =
-  React.memo(({ items, onResume, onOpenDetail }) => {
+  React.memo(({ items, onResume }) => {
     if (items.length === 0) return null;
 
     return (
@@ -49,7 +49,13 @@ export const ContinueReadingShelf: React.FC<ContinueReadingShelfProps> =
                 className="yomi-card snap-start shrink-0 w-40 sm:w-44 rounded-2xl overflow-hidden flex flex-col"
               >
                 <div
-                  onClick={() => onOpenDetail(manga.id)}
+                  onClick={() =>
+                    onResume(
+                      manga.id,
+                      progress.currentChapterNumber,
+                      progress.currentPage
+                    )
+                  }
                   className="relative aspect-[3/4] w-full overflow-hidden cursor-pointer group"
                 >
                   <img
@@ -109,6 +115,9 @@ export const ContinueReadingShelf: React.FC<ContinueReadingShelfProps> =
                     >
                       <span>
                         Ch. {progress.currentChapterNumber} / {totalChapters}
+                      </span>
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        p.{progress.currentPage}
                       </span>
                     </div>
                     <div className="h-1.5 w-full rounded-full overflow-hidden bg-black/25">

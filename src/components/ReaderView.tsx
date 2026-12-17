@@ -1,3 +1,5 @@
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -25,6 +27,7 @@ import {
   getCachedChapterLocally,
   prefetchPagesAhead,
 } from '../services/chapterCache';
+import { getOfflineChapterPages } from '../services/offlineDownloads';
 import {
   type ChapterRecapResult,
   type NarratePageResult,
@@ -91,6 +94,9 @@ const ReaderCanvas: React.FC<{
   const closeReader = useLibraryStore((s) => s.closeReader);
   const openReader = useLibraryStore((s) => s.openReader);
   const updateReadingProgress = useLibraryStore((s) => s.updateReadingProgress);
+  const flushReadingProgressSync = useLibraryStore(
+    (s) => s.flushReadingProgressSync
+  );
   const updateReaderSettings = useLibraryStore((s) => s.updateReaderSettings);
   const getDefaultLayoutForManga = useLibraryStore(
     (s) => s.getDefaultLayoutForManga
@@ -105,7 +111,22 @@ const ReaderCanvas: React.FC<{
     pages: string[];
     cached: boolean;
   }>({ chapterId: '', pages: [], cached: false });
-  const [currentPage, setCurrentPage] = useState(session.page);
+  const [currentPage, setCurrentPage] = useState<number>(() => {
+    if (session.page > 1) return session.page;
+    const saved = useLibraryStore.getState().progressMap[manga.id];
+    if (
+      saved &&
+      saved.currentChapterNumber === session.chapterNumber &&
+      saved.currentPage > 1
+    ) {
+      return saved.currentPage;
+    }
+    return 1;
+  });
+  const hasUserNavigatedRef = useRef(false);
+  const hasRestoredSuwayomiPageRef = useRef(false);
+  const hasRestoredScrollRef = useRef<string | null>(null);
+  const isRestoringScrollRef = useRef(false);
   const [controlsVisible, setControlsVisible] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -188,23 +209,67 @@ const ReaderCanvas: React.FC<{
   }, [manga.id]);
 
   const currentChapter = useMemo(() => {
-    return (
-      chapters.find((c) => c.number === session.chapterNumber) ?? {
-        id: `${session.mangaId}-ch-${session.chapterNumber}`,
-        mangaId: session.mangaId,
-        number: session.chapterNumber,
-        title: `Chapter ${session.chapterNumber}`,
-        uploadedAt: manga.updatedAt,
-        pageCount: manga.format === 'Manga' ? 19 : 14,
-      }
+    const fromLoaded = chapters.find((c) => c.number === session.chapterNumber);
+    if (fromLoaded) return fromLoaded;
+    const fromManga = manga.chapters?.find(
+      (c) => c.number === session.chapterNumber
     );
+    if (fromManga) return fromManga;
+    const saved = useLibraryStore.getState().progressMap[manga.id];
+    const fallbackId =
+      session.chapterId ??
+      (saved?.currentChapterNumber === session.chapterNumber &&
+      saved.currentChapterId
+        ? saved.currentChapterId
+        : `${session.mangaId}-ch-${session.chapterNumber}`);
+    return {
+      id: fallbackId,
+      mangaId: session.mangaId,
+      number: session.chapterNumber,
+      title: `Chapter ${session.chapterNumber}`,
+      uploadedAt: manga.updatedAt,
+      pageCount: manga.format === 'Manga' ? 19 : 14,
+    };
   }, [
     chapters,
+    manga.chapters,
+    manga.id,
+    session.chapterId,
     session.chapterNumber,
     session.mangaId,
     manga.format,
     manga.updatedAt,
   ]);
+
+  // If Suwayomi chapter metadata arrives with lastPageRead and user hasn't navigated yet,
+  // restore from chapter.lastPageRead if we were still at page 1 with no local progress.
+  useEffect(() => {
+    if (hasRestoredSuwayomiPageRef.current || hasUserNavigatedRef.current) return;
+    if (session.page > 1) {
+      hasRestoredSuwayomiPageRef.current = true;
+      return;
+    }
+    const saved = useLibraryStore.getState().progressMap[manga.id];
+    if (
+      saved &&
+      saved.currentChapterNumber === session.chapterNumber &&
+      saved.currentPage > 1
+    ) {
+      hasRestoredSuwayomiPageRef.current = true;
+      return;
+    }
+    const suwayomiLastPage =
+      'lastPageRead' in currentChapter ? currentChapter.lastPageRead : undefined;
+    if (typeof suwayomiLastPage === 'number' && suwayomiLastPage > 0) {
+      hasRestoredSuwayomiPageRef.current = true;
+      setCurrentPage(suwayomiLastPage + 1);
+    }
+  }, [currentChapter, manga.id, session.chapterNumber, session.page]);
+
+  const mangaRef = useRef(manga);
+  useEffect(() => {
+    mangaRef.current = manga;
+  }, [manga]);
 
   const loadChapterPages = useCallback(async () => {
     setLoadedChapterState({
@@ -212,6 +277,22 @@ const ReaderCanvas: React.FC<{
       pages: [],
       cached: false,
     });
+
+    const offlinePages = await getOfflineChapterPages(
+      currentChapter.id,
+      mangaRef.current.id,
+      currentChapter.number
+    );
+    if (offlinePages && offlinePages.length > 0) {
+      setLoadedChapterState({
+        chapterId: currentChapter.id,
+        pages: offlinePages,
+        cached: true,
+      });
+      setCurrentPage((p) => Math.min(Math.max(p, 1), offlinePages.length));
+      return;
+    }
+
     const cached = await getCachedChapterLocally(currentChapter.id);
     if (cached && cached.length > 0) {
       setLoadedChapterState({
@@ -219,34 +300,48 @@ const ReaderCanvas: React.FC<{
         pages: cached,
         cached: true,
       });
-      setCurrentPage(Math.min(Math.max(session.page, 1), cached.length));
+      setCurrentPage((p) => Math.min(Math.max(p, 1), cached.length));
       return;
     }
 
-    const fetched = await fetchChapterPages(manga, currentChapter);
+    const fetched = await fetchChapterPages(mangaRef.current, currentChapter);
     setLoadedChapterState({
       chapterId: currentChapter.id,
       pages: fetched,
       cached: false,
     });
-    setCurrentPage(
-      Math.min(Math.max(session.page, 1), Math.max(fetched.length, 1))
-    );
-
     if (fetched.length > 0) {
-      void cacheChapterLocally(currentChapter.id, manga.id, fetched).then(() => {
+      setCurrentPage((p) => Math.min(Math.max(p, 1), fetched.length));
+      void cacheChapterLocally(currentChapter.id, mangaRef.current.id, fetched).then(() => {
         setLoadedChapterState((prev) =>
           prev.chapterId === currentChapter.id ? { ...prev, cached: true } : prev
         );
       });
     }
-  }, [manga, currentChapter, session.page]);
+  }, [currentChapter]);
 
-  // Load pages from local cache first, else fetch & silently cache
+  // Load pages from offlineDownloads -> local cache -> Suwayomi
   useEffect(() => {
     let cancelled = false;
 
     const load = async () => {
+      const offlinePages = await getOfflineChapterPages(
+        currentChapter.id,
+        mangaRef.current.id,
+        currentChapter.number
+      );
+      if (offlinePages && offlinePages.length > 0) {
+        if (!cancelled) {
+          setLoadedChapterState({
+            chapterId: currentChapter.id,
+            pages: offlinePages,
+            cached: true,
+          });
+          setCurrentPage((p) => Math.min(Math.max(p, 1), offlinePages.length));
+        }
+        return;
+      }
+
       const cached = await getCachedChapterLocally(currentChapter.id);
       if (cached && cached.length > 0) {
         if (!cancelled) {
@@ -255,35 +350,37 @@ const ReaderCanvas: React.FC<{
             pages: cached,
             cached: true,
           });
-          setCurrentPage(Math.min(Math.max(session.page, 1), cached.length));
+          setCurrentPage((p) => Math.min(Math.max(p, 1), cached.length));
         }
         return;
       }
 
-      const fetched = await fetchChapterPages(manga, currentChapter);
+      const fetched = await fetchChapterPages(mangaRef.current, currentChapter);
       if (cancelled) return;
       setLoadedChapterState({
         chapterId: currentChapter.id,
         pages: fetched,
         cached: false,
       });
-      setCurrentPage(
-        Math.min(Math.max(session.page, 1), Math.max(fetched.length, 1))
-      );
+      if (fetched.length > 0) {
+        setCurrentPage((p) => Math.min(Math.max(p, 1), fetched.length));
+      }
 
       // Persist chapter pages quietly in IndexedDB / Capacitor Filesystem
       if (fetched.length > 0) {
-        void cacheChapterLocally(currentChapter.id, manga.id, fetched).then(
-          () => {
-            if (!cancelled) {
-              setLoadedChapterState((prev) =>
-                prev.chapterId === currentChapter.id
-                  ? { ...prev, cached: true }
-                  : prev
-              );
-            }
+        void cacheChapterLocally(
+          currentChapter.id,
+          mangaRef.current.id,
+          fetched
+        ).then(() => {
+          if (!cancelled) {
+            setLoadedChapterState((prev) =>
+              prev.chapterId === currentChapter.id
+                ? { ...prev, cached: true }
+                : prev
+            );
           }
-        );
+        });
       }
     };
 
@@ -292,7 +389,7 @@ const ReaderCanvas: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [manga, currentChapter, session.page]);
+  }, [currentChapter]);
 
   const loadingPages = loadedChapterState.chapterId !== currentChapter.id;
   const pages = loadedChapterState.pages;
@@ -527,6 +624,21 @@ const ReaderCanvas: React.FC<{
   }, [pages, currentPage]);
 
   // Persist reading progress whenever page or chapter updates
+  const latestProgressRef = useRef({
+    mangaId: manga.id,
+    chapterNumber: currentChapter.number,
+    chapterId: currentChapter.id,
+    page: currentPage,
+    totalPages: pages.length,
+  });
+  latestProgressRef.current = {
+    mangaId: manga.id,
+    chapterNumber: currentChapter.number,
+    chapterId: currentChapter.id,
+    page: currentPage,
+    totalPages: pages.length,
+  };
+
   useEffect(() => {
     if (pages.length === 0) return;
     updateReadingProgress(
@@ -544,6 +656,53 @@ const ReaderCanvas: React.FC<{
     pages.length,
     updateReadingProgress,
   ]);
+
+  // Immediately persist & flush to Suwayomi on background, lock, or pagehide
+  useEffect(() => {
+    const flushNow = () => {
+      const snap = latestProgressRef.current;
+      if (snap.totalPages <= 0) return;
+      flushReadingProgressSync(
+        snap.mangaId,
+        snap.chapterNumber,
+        snap.chapterId,
+        snap.page,
+        snap.totalPages
+      );
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow();
+      }
+    };
+    const onPageHide = () => {
+      flushNow();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+
+    let appStateHandle: Promise<{ remove: () => Promise<void> }> | null = null;
+    if (Capacitor.isNativePlatform()) {
+      appStateHandle = CapacitorApp.addListener(
+        'appStateChange',
+        ({ isActive }) => {
+          if (!isActive) {
+            flushNow();
+          }
+        }
+      );
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      if (appStateHandle) {
+        void appStateHandle.then((h) => h.remove());
+      }
+    };
+  }, [flushReadingProgressSync]);
 
   const totalPages = Math.max(pages.length, 1);
 
@@ -584,6 +743,7 @@ const ReaderCanvas: React.FC<{
         }
         return;
       }
+      hasUserNavigatedRef.current = true;
       setCurrentPage(next);
     },
     [
@@ -664,8 +824,50 @@ const ReaderCanvas: React.FC<{
     stepPage,
   ]);
 
+  // Scroll to saved page element once images mount in vertical/webtoon mode
+  useEffect(() => {
+    if (
+      layoutMode !== 'webtoon' ||
+      loadingPages ||
+      pages.length === 0 ||
+      hasRestoredScrollRef.current === currentChapter.id
+    ) {
+      return;
+    }
+
+    const targetIdx = Math.min(Math.max(currentPage - 1, 0), pages.length - 1);
+    if (targetIdx === 0) {
+      hasRestoredScrollRef.current = currentChapter.id;
+      return;
+    }
+
+    isRestoringScrollRef.current = true;
+    const scrollToTarget = () => {
+      const node = pageRefs.current[targetIdx];
+      const container = webtoonContainerRef.current;
+      if (node && container) {
+        container.scrollTop = node.offsetTop;
+      }
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      scrollToTarget();
+    });
+    const timerId = window.setTimeout(() => {
+      scrollToTarget();
+      hasRestoredScrollRef.current = currentChapter.id;
+      isRestoringScrollRef.current = false;
+    }, 280);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [layoutMode, loadingPages, pages.length, currentChapter.id, currentPage]);
+
   // Track visible page while scrolling Webtoon continuous strip
   const handleWebtoonScroll = useCallback(() => {
+    if (isRestoringScrollRef.current) return;
     const container = webtoonContainerRef.current;
     if (!container || pages.length === 0) return;
 
@@ -680,6 +882,7 @@ const ReaderCanvas: React.FC<{
         break;
       }
     }
+    hasUserNavigatedRef.current = true;
     setCurrentPage(bestPage);
   }, [pages.length]);
 

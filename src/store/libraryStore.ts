@@ -78,6 +78,7 @@ function loadInitialSettings(): ReaderSettings {
 export interface ReaderSession {
   mangaId: string;
   chapterNumber: number;
+  chapterId?: string;
   page: number;
 }
 
@@ -166,6 +167,14 @@ interface LibraryState {
     chapterNumber: number,
     chapterId: string,
     page: number,
+    totalPages: number,
+    options?: { immediate?: boolean }
+  ) => void;
+  flushReadingProgressSync: (
+    mangaId: string,
+    chapterNumber: number,
+    chapterId: string,
+    page: number,
     totalPages: number
   ) => void;
   enrichMangaMetadata: (mangaId: string) => Promise<void>;
@@ -242,18 +251,38 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   openReader: (mangaId, chapterNumber, page) => {
     const progress = get().progressMap[mangaId];
+    const manga = get().catalog.find((m) => m.id === mangaId);
     const targetChapter = chapterNumber ?? progress?.currentChapterNumber ?? 1;
-    const targetPage =
-      page ??
-      (chapterNumber && chapterNumber !== progress?.currentChapterNumber
-        ? 1
-        : progress?.currentPage ?? 1);
+    const matchedChapter = manga?.chapters?.find(
+      (c) => c.number === targetChapter
+    );
+    const targetChapterId =
+      matchedChapter?.id ??
+      (progress?.currentChapterNumber === targetChapter
+        ? progress.currentChapterId
+        : undefined);
+
+    let targetPage = page;
+    if (targetPage === undefined) {
+      if (
+        progress &&
+        progress.currentChapterNumber === targetChapter &&
+        progress.currentPage > 0
+      ) {
+        targetPage = progress.currentPage;
+      } else if (matchedChapter?.lastPageRead && matchedChapter.lastPageRead > 0) {
+        targetPage = matchedChapter.lastPageRead + 1;
+      } else {
+        targetPage = 1;
+      }
+    }
 
     set({
       readerSession: {
         mangaId,
         chapterNumber: targetChapter,
-        page: targetPage,
+        chapterId: targetChapterId,
+        page: Math.max(1, targetPage),
       },
     });
   },
@@ -432,14 +461,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     // Sync server-side library flag into progressMap if needed
     if (withChapters.inLibrary && !get().progressMap[mangaId]?.inLibrary) {
       const latestRead = chapters.find((c) => c.read || (c.lastPageRead ?? 0) > 0);
+      const now = Date.now();
       const nextProg: LibraryProgress = {
         mangaId,
         readingStatus: 'Reading',
         currentChapterNumber: latestRead?.number ?? 1,
         currentChapterId: latestRead?.id ?? chapters[chapters.length - 1]?.id ?? '',
-        currentPage: Math.max(1, latestRead?.lastPageRead ?? 1),
+        currentPage:
+          latestRead?.lastPageRead && latestRead.lastPageRead > 0
+            ? latestRead.lastPageRead + 1
+            : 1,
         totalPages: Math.max(1, latestRead?.pageCount ?? 1),
-        lastReadAt: Date.now(),
+        lastReadAt: now,
+        updatedAt: now,
         inLibrary: true,
       };
       const nextMap = { ...get().progressMap, [mangaId]: nextProg };
@@ -505,7 +539,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     chapterNumber,
     chapterId,
     page,
-    totalPages
+    totalPages,
+    options
   ) => {
     const prev = get().progressMap;
     const existing = prev[mangaId];
@@ -516,6 +551,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       manga.totalChapters > 0 &&
       chapterNumber >= manga.totalChapters &&
       isChapterCompleted;
+    const now = Date.now();
 
     const updated: LibraryProgress = {
       mangaId,
@@ -528,7 +564,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       currentChapterId: chapterId,
       currentPage: page,
       totalPages,
-      lastReadAt: Date.now(),
+      lastReadAt: now,
+      updatedAt: now,
       inLibrary: existing?.inLibrary ?? Boolean(manga?.inLibrary),
     };
 
@@ -542,15 +579,39 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       if (Number.isFinite(numericChapterId) && numericChapterId > 0) {
         if (chapterSyncTimer !== null) {
           window.clearTimeout(chapterSyncTimer);
+          chapterSyncTimer = null;
         }
-        chapterSyncTimer = window.setTimeout(() => {
-          void updateChapterProgress(numericChapterId, {
-            lastPageRead: Math.max(0, page - 1),
-            isRead: isChapterCompleted,
-          });
-        }, 550);
+        const payload = {
+          lastPageRead: Math.max(0, page - 1),
+          isRead: isChapterCompleted,
+        };
+        if (options?.immediate) {
+          void updateChapterProgress(numericChapterId, payload);
+        } else {
+          chapterSyncTimer = window.setTimeout(() => {
+            chapterSyncTimer = null;
+            void updateChapterProgress(numericChapterId, payload);
+          }, 550);
+        }
       }
     }
+  },
+
+  flushReadingProgressSync: (
+    mangaId,
+    chapterNumber,
+    chapterId,
+    page,
+    totalPages
+  ) => {
+    get().updateReadingProgress(
+      mangaId,
+      chapterNumber,
+      chapterId,
+      page,
+      totalPages,
+      { immediate: true }
+    );
   },
 
   enrichMangaMetadata: async (mangaId) => {
@@ -921,7 +982,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
           p.readingStatus !== 'None' &&
           visibleMap.has(p.mangaId)
       )
-      .sort((a, b) => b.lastReadAt - a.lastReadAt)
+      .sort(
+        (a, b) =>
+          (b.updatedAt ?? b.lastReadAt) - (a.updatedAt ?? a.lastReadAt)
+      )
       .map((progress) => ({
         manga: visibleMap.get(progress.mangaId)!,
         progress,
@@ -934,8 +998,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const { progressMap } = get();
 
     return Object.values(progressMap)
-      .filter((p) => visibleMap.has(p.mangaId) && p.lastReadAt > 0)
-      .sort((a, b) => b.lastReadAt - a.lastReadAt)
+      .filter(
+        (p) =>
+          visibleMap.has(p.mangaId) && (p.updatedAt ?? p.lastReadAt) > 0
+      )
+      .sort(
+        (a, b) =>
+          (b.updatedAt ?? b.lastReadAt) - (a.updatedAt ?? a.lastReadAt)
+      )
       .map((progress) => ({
         manga: visibleMap.get(progress.mangaId)!,
         progress,
