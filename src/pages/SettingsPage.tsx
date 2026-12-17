@@ -25,7 +25,11 @@ import {
   Upload,
   Wrench,
 } from 'lucide-react';
-import { DEFAULT_SUWAYOMI_ORIGIN } from '../api/suwayomi';
+import {
+  DEFAULT_SUWAYOMI_ORIGIN,
+  type SourceHealthStatus,
+  pingSourceHealth,
+} from '../api/suwayomi';
 import { SourceDiagnosticBadge } from '../components/SourceDiagnosticBadge';
 import {
   INSTALLED_APP_VERSION,
@@ -153,6 +157,10 @@ export const SettingsPage: React.FC = () => {
   const suwayomiUrl = useLibraryStore((s) => s.suwayomiUrl);
   const autoScanEnabled = useLibraryStore((s) => s.autoScanEnabled);
   const toggleAutoScan = useLibraryStore((s) => s.toggleAutoScan);
+  const englishOnlySources = useLibraryStore((s) => s.englishOnlySources);
+  const toggleEnglishOnlySources = useLibraryStore(
+    (s) => s.toggleEnglishOnlySources
+  );
   const backendStatus = useLibraryStore((s) => s.backendStatus);
   const backendLatencyMs = useLibraryStore((s) => s.backendLatencyMs);
   const backendVersion = useLibraryStore((s) => s.backendVersion);
@@ -248,6 +256,10 @@ export const SettingsPage: React.FC = () => {
     percent: number;
     stage: string;
   } | null>(null);
+  const [checkingSourceHealth, setCheckingSourceHealth] = useState(false);
+  const [sourceHealthMap, setSourceHealthMap] = useState<
+    Record<string, { status: SourceHealthStatus; latencyMs: number }>
+  >({});
 
   const visibleExtensions = useMemo(() => {
     const allowNsfw = vaultEnabled && vaultUnlocked;
@@ -1144,7 +1156,79 @@ export const SettingsPage: React.FC = () => {
         )}
       </section>
 
-      {/* 7. Minimal Extension Sources Status Card (at the very bottom; NO raw repo URLs) */}
+        {/* English Only Sources Toggle */}
+        <div
+          className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 border"
+          style={{
+            backgroundColor: 'var(--bg-primary)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <div>
+            <div className="text-xs font-bold">English Only Sources</div>
+            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Filter Discover &amp; Search to English (en) sources only
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={englishOnlySources}
+            onClick={toggleEnglishOnlySources}
+            className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+              englishOnlySources ? 'bg-emerald-500' : 'bg-slate-600'
+            }`}
+          >
+            <div
+              className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                englishOnlySources ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Source Health Check Results */}
+        {Object.keys(sourceHealthMap).length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {sources.map((src) => {
+              const health = sourceHealthMap[src.id];
+              if (!health) return null;
+              const badgeClass =
+                health.status === 'healthy'
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : health.status === 'slow'
+                    ? 'bg-amber-500/15 text-amber-400'
+                    : 'bg-rose-500/15 text-rose-400';
+              const label =
+                health.status === 'healthy'
+                  ? `Healthy (${health.latencyMs}ms)`
+                  : health.status === 'slow'
+                    ? `Slow / Timeout (${health.latencyMs}ms)`
+                    : 'Issue / Blocked';
+              return (
+                <div
+                  key={src.id}
+                  className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 border text-xs"
+                  style={{
+                    backgroundColor: 'var(--bg-primary)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <span className="font-semibold truncate">
+                    {src.displayName}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${badgeClass}`}
+                  >
+                    {label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+      {/* 7. Minimal Extension Sources Status Card */}
       <section
         aria-label="Extension Sources"
         className="yomi-card rounded-2xl p-4 sm:p-5 space-y-4"
@@ -1197,6 +1281,33 @@ export const SettingsPage: React.FC = () => {
                 Simulate Source Diag
               </button>
             )}
+
+            <button
+              type="button"
+              disabled={checkingSourceHealth || sources.length === 0}
+              onClick={async () => {
+                setCheckingSourceHealth(true);
+                const next: Record<
+                  string,
+                  { status: SourceHealthStatus; latencyMs: number }
+                > = {};
+                await Promise.allSettled(
+                  sources.map(async (src) => {
+                    const res = await pingSourceHealth(src);
+                    next[src.id] = res;
+                  })
+                );
+                setSourceHealthMap(next);
+                setCheckingSourceHealth(false);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border transition active:scale-95 disabled:opacity-50"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${checkingSourceHealth ? 'animate-spin' : ''}`}
+              />
+              {checkingSourceHealth ? 'Checking Health...' : 'Check Source Health'}
+            </button>
 
             <button
               type="button"

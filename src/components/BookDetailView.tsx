@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownUp,
   ArrowLeft,
+  Bell,
+  BellRing,
   BookOpen,
   BookmarkCheck,
   BookmarkPlus,
@@ -32,6 +34,7 @@ import {
   getOfflineDownloadsForManga,
   isNativeOfflineDownloadsSupported,
 } from '../services/offlineDownloads';
+import { normalizeTitle } from '../utils/titleUtils';
 import {
   type SpoilerSafeGlossaryResult,
   type UniverseOrderResult,
@@ -76,6 +79,9 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
   const toggleInLibrary = useLibraryStore((s) => s.toggleInLibrary);
   const enrichMangaMetadata = useLibraryStore((s) => s.enrichMangaMetadata);
   const loadMangaDetail = useLibraryStore((s) => s.loadMangaDetail);
+  const watchlistMap = useLibraryStore((s) => s.watchlistMap);
+  const toggleWatchlist = useLibraryStore((s) => s.toggleWatchlist);
+  const markWatchlistSeen = useLibraryStore((s) => s.markWatchlistSeen);
 
   const aiFeatures = useAiStore((s) => s.features);
 
@@ -111,8 +117,15 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
     totalPages: number;
   } | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [checkingBestSource, setCheckingBestSource] = useState(false);
+  const [bestSourceResult, setBestSourceResult] = useState<{
+    mangaId: string;
+    sourceName: string;
+    chapterCount: number;
+  } | null>(null);
   const [synopsisExpanded, setSynopsisExpanded] = useState(false);
   const isNativeOffline = isNativeOfflineDownloadsSupported();
+  const isWatched = Boolean(watchlistMap[manga.id]);
 
   // Universe Reading Order state (/universe-order)
   const universeRequestKey = `${manga.id}:${manga.title}:${manga.author}`;
@@ -147,6 +160,7 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
     let cancelled = false;
     void loadMangaDetail(manga.id);
     void enrichMangaMetadata(manga.id);
+    markWatchlistSeen(manga.id);
 
     void fetchChaptersForManga(manga).then((loadedChapters) => {
       if (cancelled) return;
@@ -430,19 +444,85 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
           {manga.title}
         </div>
 
-        <button
-          type="button"
-          onClick={() => toggleInLibrary(manga.id)}
-          aria-label={inLibrary ? 'Remove from library' : 'Add to library'}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition"
-          style={{
-            backgroundColor: inLibrary ? 'var(--accent-soft)' : 'transparent',
-            borderColor: inLibrary
-              ? 'var(--accent-primary)'
-              : 'var(--border-subtle)',
-            color: inLibrary ? 'var(--accent-primary)' : 'var(--text-primary)',
-          }}
-        >
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => toggleWatchlist(manga.id)}
+            aria-label={isWatched ? 'Remove from Watchlist' : 'Watch for new chapters'}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition"
+            style={{
+              backgroundColor: isWatched ? 'var(--accent-soft)' : 'transparent',
+              borderColor: isWatched
+                ? 'var(--accent-primary)'
+                : 'var(--border-subtle)',
+              color: isWatched ? 'var(--accent-primary)' : 'var(--text-primary)',
+            }}
+          >
+            {isWatched ? (
+              <BellRing className="w-3.5 h-3.5" />
+            ) : (
+              <Bell className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {isWatched ? 'Watching' : 'Notify'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={checkingBestSource}
+            onClick={async () => {
+              setCheckingBestSource(true);
+              const targetKey = normalizeTitle(manga.title);
+              const candidates = catalog.filter(
+                (m) => normalizeTitle(m.title) === targetKey
+              );
+              const pool = candidates.length > 0 ? candidates : [manga];
+              let best: {
+                mangaId: string;
+                sourceName: string;
+                chapterCount: number;
+              } | null = null;
+              await Promise.allSettled(
+                pool.map(async (c) => {
+                  const list = await fetchChaptersForManga(c);
+                  const count = list.length || c.totalChapters || 0;
+                  if (!best || count > best.chapterCount) {
+                    best = {
+                      mangaId: c.id,
+                      sourceName: c.sourceName,
+                      chapterCount: count,
+                    };
+                  }
+                })
+              );
+              setBestSourceResult(best);
+              setCheckingBestSource(false);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition disabled:opacity-50"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${checkingBestSource ? 'animate-spin' : ''}`}
+            />
+            <span className="hidden sm:inline">
+              {checkingBestSource ? 'Checking...' : 'Best Source'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleInLibrary(manga.id)}
+            aria-label={inLibrary ? 'Remove from library' : 'Add to library'}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition"
+            style={{
+              backgroundColor: inLibrary ? 'var(--accent-soft)' : 'transparent',
+              borderColor: inLibrary
+                ? 'var(--accent-primary)'
+                : 'var(--border-subtle)',
+              color: inLibrary ? 'var(--accent-primary)' : 'var(--text-primary)',
+            }}
+          >
           {inLibrary ? (
             <>
               <BookmarkCheck className="w-3.5 h-3.5" />
@@ -454,8 +534,40 @@ const BookDetailContent: React.FC<{ manga: MangaEntry }> = ({ manga }) => {
               <span className="hidden sm:inline">Save</span>
             </>
           )}
-        </button>
+          </button>
+        </div>
       </header>
+
+      {bestSourceResult && (
+        <div className="max-w-4xl mx-auto px-4 pt-3">
+          <div
+            className="yomi-card rounded-xl px-3.5 py-2 border flex flex-wrap items-center justify-between gap-2 text-xs"
+            style={{ borderColor: 'var(--accent-primary)' }}
+          >
+            <span>
+              Best source: <strong>{bestSourceResult.sourceName}</strong> (
+              {bestSourceResult.chapterCount} chapters)
+            </span>
+            {bestSourceResult.mangaId !== manga.id ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setBestSourceResult(null);
+                  openBookDetail(bestSourceResult.mangaId);
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                Switch Source
+              </button>
+            ) : (
+              <span className="text-[11px] font-bold text-emerald-400">
+                Already on best source
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Visual Hero Header with Softly Blurred Backdrop */}
       <section className="relative overflow-hidden">

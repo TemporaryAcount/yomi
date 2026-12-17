@@ -1,6 +1,6 @@
 {
-  "version": "1.2.18",
-  "buildDate": "2026-12-17T00:45:00Z",
+  "version": "1.2.19",
+  "buildDate": "2026-12-17T21:40:00Z",
   "bundleUrl": "https://yomi.rashidirogers.workers.dev/ota-bundle.zip",
-  "releaseNotes": "Fix exact page persistence on wake, consolidate Home to Continue Reading, and add selective offline chapter downloads"
+  "releaseNotes": "All installed sources with English filter & title deduplication, bidirectional Reader image preloading, source health checks, and Watchlist new-chapter alerts"
 }

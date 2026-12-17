@@ -24,6 +24,8 @@ export function App() {
   const selectedMangaId = useLibraryStore((s) => s.selectedMangaId);
   const readerSession = useLibraryStore((s) => s.readerSession);
   const backendStatus = useLibraryStore((s) => s.backendStatus);
+  const watchlistMap = useLibraryStore((s) => s.watchlistMap);
+  const openBookDetail = useLibraryStore((s) => s.openBookDetail);
   const checkBackendAndAutoSync = useLibraryStore(
     (s) => s.checkBackendAndAutoSync
   );
@@ -55,6 +57,7 @@ export function App() {
         setLaunchUpdate(res);
       }
     });
+    void useLibraryStore.getState().checkWatchlistUpdates();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrateTheme, hydrateAiSettings]);
 
@@ -101,6 +104,9 @@ export function App() {
 
   const inReader = readerSession !== null;
   const inBookDetail = selectedMangaId !== null && !inReader;
+  const newChapterAlerts = Object.values(watchlistMap).filter(
+    (w) => w.hasNewChapter
+  );
 
   return (
     <div
@@ -205,6 +211,38 @@ export function App() {
             </div>
           </div>
         )}
+
+      {!inReader && !inBookDetail && newChapterAlerts.length > 0 && (
+        <div className="max-w-4xl mx-auto px-4 pt-3">
+          <div
+            className="yomi-card rounded-2xl p-3 border flex flex-wrap items-center justify-between gap-2"
+            style={{ borderColor: 'var(--accent-primary)' }}
+          >
+            <div className="text-xs">
+              <span
+                className="inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold text-white mr-2"
+                style={{ backgroundColor: 'var(--accent-primary)' }}
+              >
+                New Chapter
+              </span>
+              <span className="font-semibold">
+                {newChapterAlerts[0].title}
+                {newChapterAlerts.length > 1
+                  ? ` + ${newChapterAlerts.length - 1} more`
+                  : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => openBookDetail(newChapterAlerts[0].mangaId)}
+              className="px-3 py-1 rounded-xl text-[11px] font-bold text-white"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              Open
+            </button>
+          </div>
+        </div>
+      )}
 
       {!inReader && !inBookDetail && (
         <main className="min-h-screen yomi-main-safe">

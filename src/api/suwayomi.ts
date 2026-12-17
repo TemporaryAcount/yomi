@@ -855,7 +855,7 @@ export async function searchAllInstalledSources(params: {
   page?: number;
 }): Promise<{ mangas: MangaEntry[]; hasNextPage: boolean }> {
   const { sources, query, page = 1 } = params;
-  const targets = sources.slice(0, 6);
+  const targets = sources;
   if (targets.length === 0) return { mangas: [], hasNextPage: false };
 
   const results = await Promise.allSettled(
@@ -1148,6 +1148,36 @@ export async function fetchChaptersForManga(
   } catch (err) {
     reportSourceFailure(manga.sourceName, err);
     return [];
+  }
+}
+
+export type SourceHealthStatus = 'healthy' | 'slow' | 'error';
+
+export async function pingSourceHealth(
+  source: SuwayomiSource
+): Promise<{ status: SourceHealthStatus; latencyMs: number }> {
+  const start = Date.now();
+  try {
+    const res = await fetchSourceMangaList({
+      sourceId: source.id,
+      sourceName: source.displayName,
+      type: 'POPULAR',
+      page: 1,
+    });
+    const latencyMs = Date.now() - start;
+    if (res.error) {
+      const lower = res.error.toLowerCase();
+      if (lower.includes('timeout') || lower.includes('abort')) {
+        return { status: 'slow', latencyMs };
+      }
+      return { status: 'error', latencyMs };
+    }
+    if (latencyMs >= 3000) {
+      return { status: 'slow', latencyMs };
+    }
+    return { status: 'healthy', latencyMs };
+  } catch {
+    return { status: 'error', latencyMs: Date.now() - start };
   }
 }
 

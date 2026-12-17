@@ -126,18 +126,21 @@ export async function listCachedChapterIds(): Promise<Set<string>> {
 const prefetchedUrlSet = new Set<string>();
 
 /**
- * Silent background prefetcher: buffers 3 pages ahead in memory/browser image cache
- * without blocking or altering UI state.
+ * Silent background prefetcher: buffers the next 3 pages and previous 1 page
+ * in memory/browser image cache without blocking or altering UI state.
  */
 export function prefetchPagesAhead(
   pages: string[],
   currentIndex: number,
-  aheadCount = 3
+  aheadCount = 3,
+  behindCount = 1
 ): void {
   if (typeof Image === 'undefined' || pages.length === 0) return;
 
+  const start = Math.max(0, currentIndex - behindCount);
   const end = Math.min(pages.length, currentIndex + aheadCount + 1);
-  for (let i = currentIndex + 1; i < end; i++) {
+  for (let i = start; i < end; i++) {
+    if (i === currentIndex) continue;
     const url = pages[i];
     if (!url || prefetchedUrlSet.has(url)) continue;
     prefetchedUrlSet.add(url);

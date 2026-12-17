@@ -9,6 +9,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Tags,
@@ -26,7 +27,8 @@ import {
 } from '../services/workersAi';
 import { useAiStore } from '../store/aiStore';
 import { useLibraryStore } from '../store/libraryStore';
-import type { MediaFormat, SeriesStatus } from '../types/manga';
+import type { MangaEntry, MediaFormat, SeriesStatus } from '../types/manga';
+import { deduplicateMangaByTitle } from '../utils/titleUtils';
 
 type CatalogTab = 'popular' | 'latest';
 
@@ -48,6 +50,7 @@ export const DiscoverPage: React.FC = () => {
   const progressMap = useLibraryStore((s) => s.progressMap);
   const vaultEnabled = useLibraryStore((s) => s.vaultEnabled);
   const vaultUnlocked = useLibraryStore((s) => s.vaultUnlocked);
+  const englishOnlySources = useLibraryStore((s) => s.englishOnlySources);
   const openReader = useLibraryStore((s) => s.openReader);
   const openBookDetail = useLibraryStore((s) => s.openBookDetail);
   const setActiveTab = useLibraryStore((s) => s.setActiveTab);
@@ -95,11 +98,20 @@ export const DiscoverPage: React.FC = () => {
     'All'
   );
   const [selectedSource, setSelectedSource] = useState<string>('All');
+  const [sortOrder, setSortOrder] = useState<'mixed' | 'random' | 'source'>(
+    'mixed'
+  );
+  const [shuffleSeed, setShuffleSeed] = useState<number>(1);
 
   const visibleSources = useMemo(() => {
     const allowNsfw = vaultEnabled && vaultUnlocked;
-    return allowNsfw ? sources : sources.filter((s) => !s.isNsfw);
-  }, [sources, vaultEnabled, vaultUnlocked]);
+    const nsfwFiltered = allowNsfw
+      ? sources
+      : sources.filter((s) => !s.isNsfw && s.contentWarning !== 'NSFW');
+    return englishOnlySources
+      ? nsfwFiltered.filter((s) => s.lang?.toLowerCase() === 'en')
+      : nsfwFiltered;
+  }, [sources, vaultEnabled, vaultUnlocked, englishOnlySources]);
 
   const activeSource = useMemo(
     () =>
@@ -230,12 +242,55 @@ export const DiscoverPage: React.FC = () => {
       return true;
     });
 
-    return list.sort((a, b) => {
+    const deduped = !activeSource ? deduplicateMangaByTitle(list) : list;
+
+    if (sortOrder === 'source') {
+      return deduped.slice().sort((a, b) =>
+        a.sourceName.localeCompare(b.sourceName) ||
+        (b.trendingScore ?? 0) - (a.trendingScore ?? 0)
+      );
+    }
+
+    if (sortOrder === 'random') {
+      const arr = deduped.slice();
+      let seed = shuffleSeed;
+      for (let i = arr.length - 1; i > 0; i--) {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        const j = seed % (i + 1);
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    // Default 'mixed': interleaved round-robin by source
+    const sortedBase = deduped.slice().sort((a, b) => {
       if (activeFeedTab === 'popular') {
         return (b.trendingScore ?? 0) - (a.trendingScore ?? 0);
       }
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
+    const buckets = new Map<string, MangaEntry[]>();
+    for (const item of sortedBase) {
+      const key = item.sourceName || 'Other';
+      const arr = buckets.get(key) ?? [];
+      arr.push(item);
+      buckets.set(key, arr);
+    }
+    const queues = Array.from(buckets.values());
+    const mixed: MangaEntry[] = [];
+    let idx = 0;
+    let added = true;
+    while (added) {
+      added = false;
+      for (const q of queues) {
+        if (idx < q.length) {
+          mixed.push(q[idx]);
+          added = true;
+        }
+      }
+      idx++;
+    }
+    return mixed;
   }, [
     visibleCatalog,
     searchMode,
@@ -245,7 +300,18 @@ export const DiscoverPage: React.FC = () => {
     selectedStatus,
     selectedSource,
     activeFeedTab,
+    activeSource,
+    sortOrder,
+    shuffleSeed,
   ]);
+
+  const sourceMatchCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of visibleCatalog) {
+      counts.set(m.sourceName, (counts.get(m.sourceName) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [visibleCatalog]);
 
   const vibeMatchedEntries = useMemo(() => {
     if (!vibeResult) return [];
@@ -1221,6 +1287,91 @@ export const DiscoverPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-4">
+          {/* Sort / Order Selector + Source Filter Chips */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              <button
+                type="button"
+                onClick={() => setSelectedSource('All')}
+                className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold border transition"
+                style={{
+                  backgroundColor:
+                    selectedSource === 'All'
+                      ? 'var(--accent-primary)'
+                      : 'var(--bg-card)',
+                  borderColor:
+                    selectedSource === 'All'
+                      ? 'var(--accent-primary)'
+                      : 'var(--border-subtle)',
+                  color:
+                    selectedSource === 'All'
+                      ? '#FFFFFF'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                All ({visibleCatalog.length})
+              </button>
+              {sourceMatchCounts.map(([srcName, count]) => (
+                <button
+                  key={srcName}
+                  type="button"
+                  onClick={() => setSelectedSource(srcName)}
+                  className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition"
+                  style={{
+                    backgroundColor:
+                      selectedSource === srcName
+                        ? 'var(--accent-primary)'
+                        : 'var(--bg-card)',
+                    borderColor:
+                      selectedSource === srcName
+                        ? 'var(--accent-primary)'
+                        : 'var(--border-subtle)',
+                    color:
+                      selectedSource === srcName
+                        ? '#FFFFFF'
+                        : 'var(--text-secondary)',
+                  }}
+                >
+                  {srcName} ({count})
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <select
+                aria-label="Sort order"
+                value={sortOrder}
+                onChange={(e) =>
+                  setSortOrder(e.target.value as 'mixed' | 'random' | 'source')
+                }
+                className="px-2.5 py-1 rounded-xl text-[11px] font-semibold border focus:outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-card)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <option value="mixed">Mixed (Round-Robin)</option>
+                <option value="random">Random / Shuffle</option>
+                <option value="source">By Source</option>
+              </select>
+              {sortOrder === 'random' && (
+                <button
+                  type="button"
+                  onClick={() => setShuffleSeed((s) => s + 1)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold border"
+                  style={{
+                    backgroundColor: 'var(--bg-card)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <Shuffle className="w-3 h-3" />
+                  Shuffle
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
             {filteredCatalog.map((manga) => (
               <MangaCard

@@ -38,6 +38,27 @@ const SETTINGS_STORAGE_KEY = 'yomi_reader_settings_v1';
 const VAULT_STORAGE_KEY = 'yomi_vault_enabled_v1';
 const SELECTED_SOURCE_STORAGE_KEY = 'yomi_selected_source_v1';
 const AUTO_SCAN_STORAGE_KEY = 'yomi_auto_scan_enabled_v1';
+const ENGLISH_ONLY_SOURCES_KEY = 'yomi_english_only_sources_v1';
+const WATCHLIST_STORAGE_KEY = 'yomi_watchlist_v1';
+
+export interface WatchlistEntry {
+  mangaId: string;
+  title: string;
+  lastSeenChapterCount: number;
+  latestChapterCount: number;
+  hasNewChapter: boolean;
+  updatedAt: number;
+}
+
+function loadInitialWatchlist(): Record<string, WatchlistEntry> {
+  const raw = yomiStorage.getSync(WATCHLIST_STORAGE_KEY);
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as Record<string, WatchlistEntry>;
+  } catch {
+    return {};
+  }
+}
 
 export const VAULT_PIN_CODE = '1234';
 
@@ -131,6 +152,9 @@ interface LibraryState {
   // Backend & Extensions
   suwayomiUrl: string;
   autoScanEnabled: boolean;
+  englishOnlySources: boolean;
+  watchlistMap: Record<string, WatchlistEntry>;
+  checkingWatchlist: boolean;
   backendStatus: 'checking' | 'connected' | 'offline';
   backendLatencyMs?: number;
   backendVersion?: string;
@@ -193,6 +217,10 @@ interface LibraryState {
 
   // Backend & Silent Repo Sync
   toggleAutoScan: () => void;
+  toggleEnglishOnlySources: () => void;
+  toggleWatchlist: (mangaId: string) => void;
+  markWatchlistSeen: (mangaId: string) => void;
+  checkWatchlistUpdates: () => Promise<number>;
   updateSuwayomiServerUrl: (url: string) => Promise<void>;
   resetSuwayomiServerUrl: () => Promise<void>;
   checkBackendAndAutoSync: () => Promise<void>;
@@ -234,6 +262,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
   suwayomiUrl: getSuwayomiUrl(),
   autoScanEnabled: yomiStorage.getSync(AUTO_SCAN_STORAGE_KEY) !== 'false',
+  englishOnlySources: yomiStorage.getSync(ENGLISH_ONLY_SOURCES_KEY) !== 'false',
+  watchlistMap: loadInitialWatchlist(),
+  checkingWatchlist: false,
   backendStatus: 'checking',
   backendLatencyMs: undefined,
   backendVersion: undefined,
@@ -306,11 +337,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     searchAllSources = false,
     append = false,
   }) => {
-    const { sources, selectedSourceId, vaultEnabled, vaultUnlocked } = get();
+    const {
+      sources,
+      selectedSourceId,
+      vaultEnabled,
+      vaultUnlocked,
+      englishOnlySources,
+    } = get();
     const allowNsfw = vaultEnabled && vaultUnlocked;
-    const visibleSources = allowNsfw
+    const nsfwFiltered = allowNsfw
       ? sources
-      : sources.filter((s) => !s.isNsfw);
+      : sources.filter((s) => !s.isNsfw && s.contentWarning !== 'NSFW');
+    const visibleSources = englishOnlySources
+      ? nsfwFiltered.filter((s) => s.lang?.toLowerCase() === 'en')
+      : nsfwFiltered;
 
     set({ discoverLoading: true, discoverError: null });
 
@@ -354,8 +394,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         return;
       }
 
-      // Aggregated POPULAR / LATEST across installed sources
-      const feedTargets = pool.slice(0, 5);
+      // Aggregated POPULAR / LATEST across all installed sources
+      const feedTargets = pool;
       const results = await Promise.allSettled(
         feedTargets.map((src) =>
           fetchSourceMangaList({
@@ -696,6 +736,85 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const next = !get().autoScanEnabled;
     set({ autoScanEnabled: next });
     void yomiStorage.set(AUTO_SCAN_STORAGE_KEY, String(next));
+  },
+
+  toggleEnglishOnlySources: () => {
+    const next = !get().englishOnlySources;
+    set({ englishOnlySources: next });
+    void yomiStorage.set(ENGLISH_ONLY_SOURCES_KEY, String(next));
+  },
+
+  toggleWatchlist: (mangaId) => {
+    const prev = get().watchlistMap;
+    const existing = prev[mangaId];
+    const nextMap = { ...prev };
+    if (existing) {
+      delete nextMap[mangaId];
+    } else {
+      const manga = get().catalog.find((m) => m.id === mangaId);
+      const count = manga?.totalChapters || manga?.chapters?.length || 0;
+      nextMap[mangaId] = {
+        mangaId,
+        title: manga?.title ?? 'Series',
+        lastSeenChapterCount: count,
+        latestChapterCount: count,
+        hasNewChapter: false,
+        updatedAt: Date.now(),
+      };
+    }
+    set({ watchlistMap: nextMap });
+    void yomiStorage.set(WATCHLIST_STORAGE_KEY, JSON.stringify(nextMap));
+  },
+
+  markWatchlistSeen: (mangaId) => {
+    const prev = get().watchlistMap;
+    const existing = prev[mangaId];
+    if (!existing) return;
+    const nextMap = {
+      ...prev,
+      [mangaId]: {
+        ...existing,
+        lastSeenChapterCount: existing.latestChapterCount,
+        hasNewChapter: false,
+        updatedAt: Date.now(),
+      },
+    };
+    set({ watchlistMap: nextMap });
+    void yomiStorage.set(WATCHLIST_STORAGE_KEY, JSON.stringify(nextMap));
+  },
+
+  checkWatchlistUpdates: async () => {
+    const entries = Object.values(get().watchlistMap);
+    if (entries.length === 0) return 0;
+    set({ checkingWatchlist: true });
+    let newCount = 0;
+    const nextMap = { ...get().watchlistMap };
+
+    await Promise.allSettled(
+      entries.map(async (entry) => {
+        const numericId = entry.mangaId.startsWith('suwayomi-')
+          ? Number(entry.mangaId.replace('suwayomi-', ''))
+          : NaN;
+        if (!Number.isFinite(numericId) || numericId <= 0) return;
+        const { manga, chapters } = await fetchMangaDetail(numericId);
+        const latest = chapters.length || manga?.totalChapters || 0;
+        if (latest > 0) {
+          const hasNew = latest > entry.lastSeenChapterCount;
+          if (hasNew) newCount++;
+          nextMap[entry.mangaId] = {
+            ...entry,
+            title: manga?.title ?? entry.title,
+            latestChapterCount: latest,
+            hasNewChapter: hasNew,
+            updatedAt: Date.now(),
+          };
+        }
+      })
+    );
+
+    set({ watchlistMap: nextMap, checkingWatchlist: false });
+    void yomiStorage.set(WATCHLIST_STORAGE_KEY, JSON.stringify(nextMap));
+    return newCount;
   },
 
   updateSuwayomiServerUrl: async (url) => {

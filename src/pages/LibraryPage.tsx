@@ -17,6 +17,14 @@ export const LibraryPage: React.FC = () => {
   const checkBackendAndAutoSync = useLibraryStore(
     (s) => s.checkBackendAndAutoSync
   );
+  const watchlistMap = useLibraryStore((s) => s.watchlistMap);
+  const checkingWatchlist = useLibraryStore((s) => s.checkingWatchlist);
+  const checkWatchlistUpdates = useLibraryStore(
+    (s) => s.checkWatchlistUpdates
+  );
+  const newWatchlistCount = Object.values(watchlistMap).filter(
+    (w) => w.hasNewChapter
+  ).length;
 
   const [statusFilter, setStatusFilter] = useState<LibraryFilter>('All');
   const [query, setQuery] = useState('');
@@ -77,7 +85,26 @@ export const LibraryPage: React.FC = () => {
           </p>
         </div>
 
-        {vaultEnabled && vaultUnlocked && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={checkingWatchlist}
+            onClick={() => void checkWatchlistUpdates()}
+            className="yomi-card inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold active:scale-95 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${checkingWatchlist ? 'animate-spin' : ''}`}
+            />
+            <span>
+              {checkingWatchlist
+                ? 'Checking...'
+                : newWatchlistCount > 0
+                  ? `Check Updates (${newWatchlistCount} new)`
+                  : 'Check Updates'}
+            </span>
+          </button>
+
+          {vaultEnabled && vaultUnlocked && (
           <span
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border"
             style={{
@@ -90,6 +117,7 @@ export const LibraryPage: React.FC = () => {
             18+ Vault Active
           </span>
         )}
+        </div>
       </div>
 
       {/* Status Filter Pills + Search */}
