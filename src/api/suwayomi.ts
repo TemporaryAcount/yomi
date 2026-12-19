@@ -483,25 +483,22 @@ export async function fetchSuwayomiSources(): Promise<SuwayomiSource[]> {
     }
   }
 
-  const mapped: SuwayomiSource[] = nodes.map((s) => ({
-    id: s.id,
-    name: s.name,
-    displayName: s.displayName || `${s.name} (${s.lang.toUpperCase()})`,
-    lang: s.lang,
-    iconUrl: resolveSuwayomiAssetUrl(origin, s.iconUrl),
-    contentWarning: s.contentWarning ?? undefined,
-    isNsfw: s.contentWarning === 'NSFW' || Boolean(s.isNsfw),
-    supportsLatest: Boolean(s.supportsLatest ?? true),
-  }));
+  const mapped: SuwayomiSource[] = nodes
+    .filter((s) => s.lang?.toLowerCase() === 'en')
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      displayName: s.displayName || `${s.name} (${s.lang.toUpperCase()})`,
+      lang: s.lang,
+      iconUrl: resolveSuwayomiAssetUrl(origin, s.iconUrl),
+      contentWarning: s.contentWarning ?? undefined,
+      isNsfw: s.contentWarning === 'NSFW' || Boolean(s.isNsfw),
+      supportsLatest: Boolean(s.supportsLatest ?? true),
+    }));
 
-  // Prioritize English & multi-language sources while keeping Local source available
+  // Sort English sources alphabetically (keeping Local source at the end if present)
   mapped.sort((a, b) => {
-    const rank = (s: SuwayomiSource) => {
-      if (s.lang === 'en') return 0;
-      if (s.lang === 'all') return 1;
-      if (s.id === '0') return 3;
-      return 2;
-    };
+    const rank = (s: SuwayomiSource) => (s.id === '0' ? 1 : 0);
     const ra = rank(a);
     const rb = rank(b);
     if (ra !== rb) return ra - rb;
@@ -1156,6 +1153,9 @@ export type SourceHealthStatus = 'healthy' | 'slow' | 'error';
 export async function pingSourceHealth(
   source: SuwayomiSource
 ): Promise<{ status: SourceHealthStatus; latencyMs: number }> {
+  if (source.id === '0' || source.name.toLowerCase() === 'local source') {
+    return { status: 'healthy', latencyMs: 0 };
+  }
   const start = Date.now();
   try {
     const res = await fetchSourceMangaList({

@@ -1291,8 +1291,14 @@ export const SettingsPage: React.FC = () => {
                   string,
                   { status: SourceHealthStatus; latencyMs: number }
                 > = {};
+                const englishRemoteSources = sources.filter(
+                  (s) =>
+                    s.lang?.toLowerCase() === 'en' &&
+                    s.id !== '0' &&
+                    s.name.toLowerCase() !== 'local source'
+                );
                 await Promise.allSettled(
-                  sources.map(async (src) => {
+                  englishRemoteSources.map(async (src) => {
                     const res = await pingSourceHealth(src);
                     next[src.id] = res;
                   })
