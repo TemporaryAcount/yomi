@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Bookmark,
   Check,
   Clock,
   Flame,
@@ -32,6 +33,18 @@ import { deduplicateMangaByTitle } from '../utils/titleUtils';
 
 type CatalogTab = 'popular' | 'latest';
 
+let savedDiscoverScrollY = 0;
+let savedDiscoverState: {
+  activeFeedTab: CatalogTab;
+  searchQuery: string;
+  currentPageNum: number;
+  selectedGenre: string;
+  selectedFormat: 'All' | 'Manga' | 'Manhwa/Manhua';
+  selectedStatus: 'All' | SeriesStatus;
+  selectedSource: string;
+  sortOrder: 'mixed' | 'random' | 'source';
+} | null = null;
+
 const VIBE_PROMPT_PRESETS = [
   'Ruthless protagonist leveling up an army of shadows',
   'Cozy reflective fantasy journey after defeating the Demon King',
@@ -53,6 +66,7 @@ export const DiscoverPage: React.FC = () => {
   const englishOnlySources = useLibraryStore((s) => s.englishOnlySources);
   const openReader = useLibraryStore((s) => s.openReader);
   const openBookDetail = useLibraryStore((s) => s.openBookDetail);
+  const setReadingStatus = useLibraryStore((s) => s.setReadingStatus);
   const setActiveTab = useLibraryStore((s) => s.setActiveTab);
   const loadDiscoverFeed = useLibraryStore((s) => s.loadDiscoverFeed);
   const checkBackendAndAutoSync = useLibraryStore(
@@ -64,10 +78,16 @@ export const DiscoverPage: React.FC = () => {
 
   const aiFeatures = useAiStore((s) => s.features);
 
-  const [activeFeedTab, setActiveFeedTab] = useState<CatalogTab>('popular');
+  const [activeFeedTab, setActiveFeedTab] = useState<CatalogTab>(
+    savedDiscoverState?.activeFeedTab ?? 'popular'
+  );
   const [searchMode, setSearchMode] = useState<'standard' | 'vibe'>('standard');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [currentPageNum, setCurrentPageNum] = useState(1);
+  const [searchQuery, setSearchQuery] = useState(
+    savedDiscoverState?.searchQuery ?? ''
+  );
+  const [currentPageNum, setCurrentPageNum] = useState(
+    savedDiscoverState?.currentPageNum ?? 1
+  );
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
   // Vibe Search state (/vibe-search)
@@ -90,17 +110,46 @@ export const DiscoverPage: React.FC = () => {
     useState<ClassifySeriesResult | null>(null);
   const [appliedClassifyToast, setAppliedClassifyToast] = useState(false);
 
-  const [selectedGenre, setSelectedGenre] = useState<string>('All');
+  const [selectedGenre, setSelectedGenre] = useState<string>(
+    savedDiscoverState?.selectedGenre ?? 'All'
+  );
   const [selectedFormat, setSelectedFormat] = useState<
     'All' | 'Manga' | 'Manhwa/Manhua'
-  >('All');
+  >(savedDiscoverState?.selectedFormat ?? 'All');
   const [selectedStatus, setSelectedStatus] = useState<'All' | SeriesStatus>(
-    'All'
+    savedDiscoverState?.selectedStatus ?? 'All'
   );
-  const [selectedSource, setSelectedSource] = useState<string>('All');
+  const [selectedSource, setSelectedSource] = useState<string>(
+    savedDiscoverState?.selectedSource ?? 'All'
+  );
   const [sortOrder, setSortOrder] = useState<'mixed' | 'random' | 'source'>(
-    'mixed'
+    savedDiscoverState?.sortOrder ?? 'mixed'
   );
+
+  useEffect(() => {
+    if (savedDiscoverScrollY > 0) {
+      const targetY = savedDiscoverScrollY;
+      const raf = requestAnimationFrame(() => {
+        window.scrollTo({ top: targetY, behavior: 'auto' });
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, []);
+
+  const handleOpenManga = (id: string) => {
+    savedDiscoverScrollY = window.scrollY;
+    savedDiscoverState = {
+      activeFeedTab,
+      searchQuery,
+      currentPageNum,
+      selectedGenre,
+      selectedFormat,
+      selectedStatus,
+      selectedSource,
+      sortOrder,
+    };
+    openBookDetail(id);
+  };
   const [shuffleSeed, setShuffleSeed] = useState<number>(1);
 
   const visibleSources = useMemo(() => {
@@ -727,7 +776,7 @@ export const DiscoverPage: React.FC = () => {
         entries={discoverSpotlightEntries}
         progressMap={progressMap}
         onReadNow={(id) => openReader(id)}
-        onOpenDetails={(id) => openBookDetail(id)}
+        onOpenDetails={(id) => handleOpenManga(id)}
         variant="discover"
       />
 
@@ -1209,11 +1258,43 @@ export const DiscoverPage: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
             {vibeMatchedEntries.map(({ manga, match }) => (
               <div key={manga.id} className="flex flex-col gap-1.5">
-                <MangaCard
-                  manga={manga}
-                  progress={progressMap[manga.id]}
-                  onSelect={(id) => openBookDetail(id)}
-                />
+                <div className="relative">
+                  <MangaCard
+                    manga={manga}
+                    progress={progressMap[manga.id]}
+                    onSelect={(id) => handleOpenManga(id)}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Plan to Read"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const isPlanned =
+                        progressMap[manga.id]?.readingStatus === 'Plan to Read';
+                      setReadingStatus(
+                        manga.id,
+                        isPlanned ? 'None' : 'Plan to Read'
+                      );
+                    }}
+                    className="absolute top-2 right-2 z-10 p-1.5 rounded-full backdrop-blur-md transition active:scale-90"
+                    style={{
+                      backgroundColor:
+                        progressMap[manga.id]?.readingStatus === 'Plan to Read'
+                          ? 'var(--accent-primary)'
+                          : 'rgba(15, 23, 42, 0.65)',
+                      color: '#ffffff',
+                    }}
+                  >
+                    <Bookmark
+                      className="w-3.5 h-3.5"
+                      fill={
+                        progressMap[manga.id]?.readingStatus === 'Plan to Read'
+                          ? 'currentColor'
+                          : 'none'
+                      }
+                    />
+                  </button>
+                </div>
                 <div className="yomi-card rounded-xl p-2 space-y-1">
                   <div className="flex items-center justify-between">
                     <span
@@ -1373,14 +1454,42 @@ export const DiscoverPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-            {filteredCatalog.map((manga) => (
-              <MangaCard
-                key={manga.id}
-                manga={manga}
-                progress={progressMap[manga.id]}
-                onSelect={(id) => openBookDetail(id)}
-              />
-            ))}
+            {filteredCatalog.map((manga) => {
+              const isPlanned =
+                progressMap[manga.id]?.readingStatus === 'Plan to Read';
+              return (
+                <div key={manga.id} className="relative">
+                  <MangaCard
+                    manga={manga}
+                    progress={progressMap[manga.id]}
+                    onSelect={(id) => handleOpenManga(id)}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Plan to Read"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setReadingStatus(
+                        manga.id,
+                        isPlanned ? 'None' : 'Plan to Read'
+                      );
+                    }}
+                    className="absolute top-2 right-2 z-10 p-1.5 rounded-full backdrop-blur-md transition active:scale-90"
+                    style={{
+                      backgroundColor: isPlanned
+                        ? 'var(--accent-primary)'
+                        : 'rgba(15, 23, 42, 0.65)',
+                      color: '#ffffff',
+                    }}
+                  >
+                    <Bookmark
+                      className="w-3.5 h-3.5"
+                      fill={isPlanned ? 'currentColor' : 'none'}
+                    />
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
           {discoverHasNextPage && (

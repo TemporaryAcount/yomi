@@ -1172,7 +1172,7 @@ export async function pingSourceHealth(
       }
       return { status: 'error', latencyMs };
     }
-    if (latencyMs >= 3000) {
+    if (latencyMs >= 8000) {
       return { status: 'slow', latencyMs };
     }
     return { status: 'healthy', latencyMs };
